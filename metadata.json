@@ -1,0 +1,6 @@
+{
+  "name": "iSPORTS",
+  "description": "Sports Event Management, Registration & Live Scoring Platform for Govt. Polytechnic College, Nalgonda.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

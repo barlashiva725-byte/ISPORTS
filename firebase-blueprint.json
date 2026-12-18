@@ -1,0 +1,492 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Student and staff profile with private PII isolated to owner and admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "rollNumber": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-/]+$" },
+        "dob": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "age": { "type": "integer" },
+        "department": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "institutionName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other"] },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "rollNumber", "dob", "age", "department", "institutionName", "gender", "phone", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Main administrator account.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "grantedBy", "createdAt"]
+    },
+    "SubAdminAccount": {
+      "title": "SubAdminAccount",
+      "description": "Event-scoped Sub-Administrator with configurable permissions.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "assignedEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "assignedEventIds": { "type": "array" },
+        "permissions": { "type": "object" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "assignedEmail", "assignedEventIds", "permissions", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SubAdminBinding": {
+      "title": "SubAdminBinding",
+      "description": "Maps authenticated user UID to their SubAdminAccount.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "accountId", "email", "createdAt"]
+    },
+    "Institution": {
+      "title": "Institution",
+      "description": "Participating college or polytechnic institution.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "city", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Sport": {
+      "title": "Sport",
+      "description": "Expandable sports catalogue discipline mapped to one of the 7 categories, Indian governing body, and 10 scoring systems.",
+      "type": "object",
+      "properties": {
+        "sportKey": { "type": "string", "minLength": 2, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Athletics",
+            "Indigenous & Traditional Indian Games",
+            "Combat & Martial Arts",
+            "Outdoor & Indoor Team Sports",
+            "Racquet, Paddle & Net Sports",
+            "Indoor Board, Cue & Mind Sports",
+            "Aquatics, Precision & Strength Sports"
+          ]
+        },
+        "defaultScoringEngine": {
+          "type": "string",
+          "enum": ["TIME", "DISTANCE", "MULTI_EVENT", "GOALS", "POINTS", "RUNS", "SETS", "JUDGING", "COMBAT", "PAR_STROKE"]
+        },
+        "governingBody": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "scoringSystemLabel": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "teamSizeMin": { "type": "integer" },
+        "teamSizeMax": { "type": "integer" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "detailedRules": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "matchExample": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "tieBreakerRule": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "ruleVersion": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sportKey", "name", "category", "defaultScoringEngine", "teamSizeMin", "teamSizeMax", "description", "ruleVersion", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SportEvent": {
+      "title": "SportEvent",
+      "description": "Published meet event with governing body, competition level, SGFI age division, format, eligibility, and locked scoring profile.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "sportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sportKey": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "sportName": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "governingBody": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "scoringSystemLabel": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "ageDivision": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "matchExample": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "institutionName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "competitionLevel": { "type": "string", "enum": ["Mandal", "District", "College", "Inter-Polytechnic", "State", "National", "International", "Open"] },
+        "genderCategory": { "type": "string", "enum": ["Open", "Men", "Women", "Mixed"] },
+        "tournamentFormat": { "type": "string", "enum": ["Knockout", "League", "Round Robin", "League-cum-Knockout", "Multi-Round", "Finals"] },
+        "eventDate": { "type": "string", "format": "date-time" },
+        "venue": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "rules": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "minAge": { "type": "integer" },
+        "maxAge": { "type": "integer" },
+        "registrationDeadline": { "type": "string", "format": "date-time" },
+        "registrationType": { "type": "string", "enum": ["Individual", "Team"] },
+        "scoringEngine": {
+          "type": "string",
+          "enum": ["TIME", "DISTANCE", "MULTI_EVENT", "GOALS", "POINTS", "RUNS", "SETS", "JUDGING", "COMBAT", "PAR_STROKE"]
+        },
+        "status": { "type": "string", "enum": ["Open", "Live", "Completed"] },
+        "resultsPublished": { "type": "boolean" },
+        "maxParticipants": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sportId", "sportKey", "sportName", "institutionName", "description", "competitionLevel", "genderCategory", "tournamentFormat", "eventDate", "venue", "rules", "minAge", "maxAge", "registrationDeadline", "registrationType", "scoringEngine", "status", "resultsPublished", "maxParticipants", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Student or team entry for a published event with automated eligibility verification.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "rollNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "studentAge": { "type": "integer" },
+        "department": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "registrationType": { "type": "string", "enum": ["Individual", "Team"] },
+        "teamName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "teamMembers": { "type": "array" },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected"] },
+        "adminNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "reviewedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "eventName", "studentUid", "studentName", "rollNumber", "studentAge", "department", "registrationType", "teamName", "teamMembers", "status", "adminNote", "reviewedBy", "createdAt", "updatedAt"]
+    },
+    "InChargeAccount": {
+      "title": "InChargeAccount",
+      "description": "Expiring Scoring In-Charge assignment scoped to specific events and matches.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "assignedEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "assignedEventIds": { "type": "array" },
+        "assignedMatchIds": { "type": "array" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "assignedEmail", "assignedEventIds", "assignedMatchIds", "expiresAt", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "InChargeBinding": {
+      "title": "InChargeBinding",
+      "description": "Maps an authenticated user UID to their assigned InChargeAccount.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "accountId", "email", "createdAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Match or heat fixture belonging to a published event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "sportKey": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "roundName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "matchNumber": { "type": "integer" },
+        "scoringEngine": {
+          "type": "string",
+          "enum": ["TIME", "DISTANCE", "MULTI_EVENT", "GOALS", "POINTS", "RUNS", "SETS", "JUDGING", "COMBAT", "PAR_STROKE"]
+        },
+        "participantAName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "participantBName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "heatParticipants": { "type": "array" },
+        "scheduledAt": { "type": "string", "format": "date-time" },
+        "venue": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Scheduled", "Live", "Completed", "Walkover", "Withdrawn"] },
+        "winnerName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "eventName", "sportKey", "roundName", "matchNumber", "scoringEngine", "participantAName", "participantBName", "heatParticipants", "scheduledAt", "venue", "status", "winnerName", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ScoreRecord": {
+      "title": "ScoreRecord",
+      "description": "Sport-specific score with Draft -> Submitted -> Locked lifecycle and 45-minute server-enforced correction window.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sportKey": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "scoringEngine": {
+          "type": "string",
+          "enum": ["TIME", "DISTANCE", "MULTI_EVENT", "GOALS", "POINTS", "RUNS", "SETS", "JUDGING", "COMBAT", "PAR_STROKE"]
+        },
+        "scoreA": { "type": "number" },
+        "scoreB": { "type": "number" },
+        "metricLabel": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "details": { "type": "object" },
+        "heatEntries": { "type": "array" },
+        "winnerName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Corrected", "Locked"] },
+        "correctionCount": { "type": "integer" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "lockedAt": { "type": "string", "format": "date-time" },
+        "lastUpdatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastUpdatedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchId", "eventId", "sportKey", "scoringEngine", "scoreA", "scoreB", "metricLabel", "details", "heatEntries", "winnerName", "status", "correctionCount", "lastUpdatedByUid", "lastUpdatedByName", "createdAt", "updatedAt"]
+    },
+    "ScoreCorrection": {
+      "title": "ScoreCorrection",
+      "description": "Immutable record of a post-submission score correction within or after the 45-minute window.",
+      "type": "object",
+      "properties": {
+        "scoreId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "previousSummary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "newSummary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "reason": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["Admin", "SubAdmin", "InCharge"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scoreId", "matchId", "eventId", "previousSummary", "newSummary", "reason", "actorUid", "actorName", "actorRole", "createdAt"]
+    },
+    "ScoreAudit": {
+      "title": "ScoreAudit",
+      "description": "Immutable audit trail entry for scoring and administrative actions.",
+      "type": "object",
+      "properties": {
+        "scoreId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": [
+            "DRAFT_SAVED",
+            "SUBMITTED",
+            "CORRECTED",
+            "LOCKED",
+            "UNLOCKED",
+            "ADMIN_CORRECTION",
+            "REG_APPROVED",
+            "REG_REJECTED",
+            "ACCOUNT_CREATED",
+            "ACCOUNT_TOGGLED",
+            "EVENT_MODIFIED",
+            "RESULTS_PUBLISHED",
+            "CERTIFICATE_UPLOADED",
+            "SETTINGS_UPDATED"
+          ]
+        },
+        "previousSummary": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "newSummary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "reason": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["Admin", "SubAdmin", "InCharge"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scoreId", "matchId", "eventId", "action", "previousSummary", "newSummary", "reason", "actorUid", "actorName", "actorRole", "createdAt"]
+    },
+    "AuditAlert": {
+      "title": "AuditAlert",
+      "description": "Automatically detected security/scoring anomaly flagged for admin review.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scoreId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "alertType": {
+          "type": "string",
+          "enum": [
+            "POST_SUBMIT_CORRECTION",
+            "THREE_PLUS_CORRECTIONS_MATCH",
+            "RAPID_CORRECTIONS_10M",
+            "FIVE_PLUS_CORRECTIONS_INCHARGE"
+          ]
+        },
+        "severity": { "type": "string", "enum": ["Medium", "High", "Critical"] },
+        "message": { "type": "string", "minLength": 4, "maxLength": 320 },
+        "triggeredByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "triggeredByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["Open", "Acknowledged", "Resolved"] },
+        "resolvedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "matchId", "scoreId", "alertType", "severity", "message", "triggeredByUid", "triggeredByName", "status", "resolvedBy", "createdAt", "updatedAt"]
+    },
+    "TournamentBracket": {
+      "title": "TournamentBracket",
+      "description": "Knockout bracket rounds and champion for an event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "totalRounds": { "type": "integer" },
+        "championName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "nodes": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "eventName", "totalRounds", "championName", "nodes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Certificate": {
+      "title": "Certificate",
+      "description": "Physical winner certificate photo uploaded by Admin for a winning student.",
+      "type": "object",
+      "properties": {
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "rollNumber": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "sportName": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "position": { "type": "string", "enum": ["1st Place", "2nd Place", "3rd Place", "Participation"] },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "awardedDate": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentUid", "studentName", "rollNumber", "eventId", "eventName", "sportName", "position", "imageUrl", "awardedDate", "uploadedBy", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notifications for registration updates, match schedules, results, and account expiry.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "category": { "type": "string", "enum": ["Registration", "Match", "Result", "Account", "Announcement"] },
+        "isRead": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "title", "message", "category", "isRead", "createdBy", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global platform configuration managed by Main Administrator.",
+      "type": "object",
+      "properties": {
+        "meetTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "institutionName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "correctionWindowMinutes": { "type": "integer" },
+        "allowPublicRegistration": { "type": "boolean" },
+        "bannerAnnouncement": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["meetTitle", "institutionName", "correctionWindowMinutes", "allowPublicRegistration", "bannerAnnouncement", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private student and staff profiles."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Main Administrator records."
+    },
+    "/sub_admin_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/SubAdminAccount" },
+      "description": "Event-scoped Sub-Administrator configurations."
+    },
+    "/sub_admin_bindings/{userId}": {
+      "schema": { "$ref": "#/entities/SubAdminBinding" },
+      "description": "Authenticated UID bindings for Sub-Administrators."
+    },
+    "/institutions/{institutionId}": {
+      "schema": { "$ref": "#/entities/Institution" },
+      "description": "Participating institutions directory."
+    },
+    "/sports/{sportId}": {
+      "schema": { "$ref": "#/entities/Sport" },
+      "description": "Expandable sports catalogue across 7 categories."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/SportEvent" },
+      "description": "Published events with format, eligibility, and scoring configuration."
+    },
+    "/registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Individual and team registrations."
+    },
+    "/incharge_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/InChargeAccount" },
+      "description": "Expiring Scoring In-Charge accounts."
+    },
+    "/incharge_bindings/{userId}": {
+      "schema": { "$ref": "#/entities/InChargeBinding" },
+      "description": "Verified UID-to-InChargeAccount bindings."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Match fixtures and heat schedules."
+    },
+    "/scores/{scoreId}": {
+      "schema": { "$ref": "#/entities/ScoreRecord" },
+      "description": "Sport-specific scores with 45-minute server-enforced correction window."
+    },
+    "/score_corrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/ScoreCorrection" },
+      "description": "Immutable correction history."
+    },
+    "/score_audit/{auditId}": {
+      "schema": { "$ref": "#/entities/ScoreAudit" },
+      "description": "Immutable audit log."
+    },
+    "/audit_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AuditAlert" },
+      "description": "Automatic security and correction alerts."
+    },
+    "/brackets/{bracketId}": {
+      "schema": { "$ref": "#/entities/TournamentBracket" },
+      "description": "Knockout tournament brackets."
+    },
+    "/certificates/{certId}": {
+      "schema": { "$ref": "#/entities/Certificate" },
+      "description": "Winner certificate photos."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "User and broadcast notifications."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Application-wide meet settings."
+    }
+  }
+}

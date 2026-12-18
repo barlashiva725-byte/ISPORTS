@@ -1,0 +1,931 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection test helper document (no user data)
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // =========================================================================
+    // Primitive Helpers
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'barlashiva725@gmail.com';
+    }
+
+    function isMainAdmin() {
+      return isBootstrapAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function hasValidSubAdminBinding() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/sub_admin_bindings/$(request.auth.uid));
+    }
+
+    function boundSubAdminAccountId() {
+      return get(/databases/$(database)/documents/sub_admin_bindings/$(request.auth.uid)).data.accountId;
+    }
+
+    function isActiveSubAdminForEvent(eventId, permKey) {
+      return hasValidSubAdminBinding()
+        && exists(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId()))
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.isActive == true
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.assignedEmail == request.auth.token.email
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.permissions[permKey] == true
+        && eventId in get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.assignedEventIds;
+    }
+
+    function isActiveSubAdminAny(permKey) {
+      return hasValidSubAdminBinding()
+        && exists(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId()))
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.isActive == true
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.assignedEmail == request.auth.token.email
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.permissions[permKey] == true;
+    }
+
+    function isAdmin() {
+      return isMainAdmin();
+    }
+
+    function hasValidInChargeBinding() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/incharge_bindings/$(request.auth.uid));
+    }
+
+    function boundInChargeAccountId() {
+      return get(/databases/$(database)/documents/incharge_bindings/$(request.auth.uid)).data.accountId;
+    }
+
+    function isActiveInChargeForEvent(eventId) {
+      return hasValidInChargeBinding()
+        && exists(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId()))
+        && get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.isActive == true
+        && get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.expiresAt > request.time
+        && get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedEmail == request.auth.token.email
+        && eventId in get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedEventIds;
+    }
+
+    function isActiveInChargeMatchAllowed(eventId, matchId) {
+      return isActiveInChargeForEvent(eventId)
+        && (
+          get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedMatchIds.size() == 0
+          || matchId in get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedMatchIds
+        );
+    }
+
+    function isValidEngine(val) {
+      return val is string && val in ['TIME', 'DISTANCE', 'MULTI_EVENT', 'GOALS', 'POINTS', 'RUNS', 'SETS', 'JUDGING', 'COMBAT', 'PAR_STROKE'];
+    }
+
+    function isValidSportCategory(val) {
+      return val is string && val in [
+        'Athletics',
+        'Indigenous & Traditional Indian Games',
+        'Combat & Martial Arts',
+        'Outdoor & Indoor Team Sports',
+        'Racquet, Paddle & Net Sports',
+        'Indoor Board, Cue & Mind Sports',
+        'Aquatics, Precision & Strength Sports'
+      ];
+    }
+
+    function isBoundedStringArray(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedMapArray(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.email == request.auth.token.email
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.rollNumber is string && data.rollNumber.size() >= 2 && data.rollNumber.size() <= 32 && data.rollNumber.matches('^[a-zA-Z0-9_\\-/]+$')
+        && data.dob is string && data.dob.size() == 10 && data.dob.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.age is int && data.age >= 10 && data.age <= 60
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 64
+        && data.institutionName is string && data.institutionName.size() <= 100
+        && data.gender is string && data.gender in ['Male', 'Female', 'Other']
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubAdminAccount(data) {
+      return data.keys().hasAll(['name', 'assignedEmail', 'assignedEventIds', 'permissions', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'assignedEmail', 'assignedEventIds', 'permissions', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.assignedEmail is string && data.assignedEmail.size() >= 3 && data.assignedEmail.size() <= 160
+        && isBoundedStringArray(data.assignedEventIds, 30)
+        && data.permissions is map
+        && data.permissions.keys().hasAll(['canManageEvents', 'canApproveRegistrations', 'canManageFixtures', 'canReviewAudit', 'canUploadCertificates'])
+        && data.permissions.keys().hasOnly(['canManageEvents', 'canApproveRegistrations', 'canManageFixtures', 'canReviewAudit', 'canUploadCertificates'])
+        && data.permissions.canManageEvents is bool
+        && data.permissions.canApproveRegistrations is bool
+        && data.permissions.canManageFixtures is bool
+        && data.permissions.canReviewAudit is bool
+        && data.permissions.canUploadCertificates is bool
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubAdminBinding(data) {
+      return data.keys().hasAll(['uid', 'accountId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'accountId', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.accountId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.email == request.auth.token.email
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInstitution(data) {
+      return data.keys().hasAll(['name', 'code', 'city', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'code', 'city', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 64
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSport(data) {
+      return data.keys().hasAll(['sportKey', 'name', 'category', 'defaultScoringEngine', 'teamSizeMin', 'teamSizeMax', 'description', 'ruleVersion', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['sportKey', 'name', 'category', 'defaultScoringEngine', 'governingBody', 'scoringSystemLabel', 'teamSizeMin', 'teamSizeMax', 'description', 'detailedRules', 'matchExample', 'tieBreakerRule', 'ruleVersion', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.sportKey) && data.sportKey.size() >= 2 && data.sportKey.size() <= 48
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 64
+        && isValidSportCategory(data.category)
+        && isValidEngine(data.defaultScoringEngine)
+        && (!('governingBody' in data) || (data.governingBody is string && data.governingBody.size() <= 100))
+        && (!('scoringSystemLabel' in data) || (data.scoringSystemLabel is string && data.scoringSystemLabel.size() <= 64))
+        && data.teamSizeMin is int && data.teamSizeMin >= 1 && data.teamSizeMin <= 25
+        && data.teamSizeMax is int && data.teamSizeMax >= data.teamSizeMin && data.teamSizeMax <= 25
+        && data.description is string && data.description.size() <= 400
+        && (!('detailedRules' in data) || (data.detailedRules is string && data.detailedRules.size() <= 1000))
+        && (!('matchExample' in data) || (data.matchExample is string && data.matchExample.size() <= 300))
+        && (!('tieBreakerRule' in data) || (data.tieBreakerRule is string && data.tieBreakerRule.size() <= 240))
+        && data.ruleVersion is string && data.ruleVersion.size() >= 1 && data.ruleVersion.size() <= 24
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSportEvent(data) {
+      return data.keys().hasAll(['name', 'sportId', 'sportKey', 'sportName', 'institutionName', 'description', 'competitionLevel', 'genderCategory', 'tournamentFormat', 'eventDate', 'venue', 'rules', 'minAge', 'maxAge', 'registrationDeadline', 'registrationType', 'scoringEngine', 'status', 'resultsPublished', 'maxParticipants', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'sportId', 'sportKey', 'sportName', 'governingBody', 'scoringSystemLabel', 'ageDivision', 'matchExample', 'institutionName', 'description', 'competitionLevel', 'genderCategory', 'tournamentFormat', 'eventDate', 'venue', 'rules', 'minAge', 'maxAge', 'registrationDeadline', 'registrationType', 'scoringEngine', 'status', 'resultsPublished', 'maxParticipants', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && isValidId(data.sportId)
+        && data.sportKey is string && data.sportKey.size() >= 2 && data.sportKey.size() <= 48
+        && data.sportName is string && data.sportName.size() >= 2 && data.sportName.size() <= 64
+        && (!('governingBody' in data) || (data.governingBody is string && data.governingBody.size() <= 100))
+        && (!('scoringSystemLabel' in data) || (data.scoringSystemLabel is string && data.scoringSystemLabel.size() <= 64))
+        && (!('ageDivision' in data) || (data.ageDivision is string && data.ageDivision.size() <= 32))
+        && (!('matchExample' in data) || (data.matchExample is string && data.matchExample.size() <= 300))
+        && data.institutionName is string && data.institutionName.size() <= 120
+        && data.description is string && data.description.size() <= 600
+        && data.competitionLevel is string && data.competitionLevel in ['Mandal', 'District', 'College', 'Inter-Polytechnic', 'State', 'National', 'International', 'Open']
+        && data.genderCategory is string && data.genderCategory in ['Open', 'Men', 'Women', 'Mixed']
+        && data.tournamentFormat is string && data.tournamentFormat in ['Knockout', 'League', 'Round Robin', 'League-cum-Knockout', 'Multi-Round', 'Finals']
+        && data.eventDate is timestamp
+        && data.venue is string && data.venue.size() >= 2 && data.venue.size() <= 100
+        && data.rules is string && data.rules.size() >= 2 && data.rules.size() <= 1000
+        && data.minAge is int && data.minAge >= 10 && data.minAge <= 50
+        && data.maxAge is int && data.maxAge >= data.minAge && data.maxAge <= 60
+        && data.registrationDeadline is timestamp
+        && data.registrationType is string && data.registrationType in ['Individual', 'Team']
+        && isValidEngine(data.scoringEngine)
+        && data.status is string && data.status in ['Open', 'Live', 'Completed']
+        && data.resultsPublished is bool
+        && data.maxParticipants is int && data.maxParticipants >= 2 && data.maxParticipants <= 500
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll(['eventId', 'eventName', 'studentUid', 'studentName', 'rollNumber', 'studentAge', 'department', 'registrationType', 'teamName', 'teamMembers', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'eventName', 'studentUid', 'studentName', 'rollNumber', 'studentAge', 'department', 'registrationType', 'teamName', 'teamMembers', 'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.eventId)
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 100
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100
+        && data.rollNumber is string && data.rollNumber.size() >= 2 && data.rollNumber.size() <= 32
+        && data.studentAge is int && data.studentAge >= 10 && data.studentAge <= 60
+        && data.department is string && data.department.size() >= 2 && data.department.size() <= 64
+        && data.registrationType is string && data.registrationType in ['Individual', 'Team']
+        && data.teamName is string && data.teamName.size() <= 80
+        && isBoundedStringArray(data.teamMembers, 15)
+        && data.status is string && data.status in ['Pending', 'Approved', 'Rejected']
+        && data.adminNote is string && data.adminNote.size() <= 300
+        && data.reviewedBy is string && data.reviewedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInChargeAccount(data) {
+      return data.keys().hasAll(['name', 'assignedEmail', 'assignedEventIds', 'assignedMatchIds', 'expiresAt', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'assignedEmail', 'assignedEventIds', 'assignedMatchIds', 'expiresAt', 'isActive', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.assignedEmail is string && data.assignedEmail.size() >= 3 && data.assignedEmail.size() <= 160
+        && isBoundedStringArray(data.assignedEventIds, 20)
+        && isBoundedStringArray(data.assignedMatchIds, 50)
+        && data.expiresAt is timestamp
+        && data.isActive is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInChargeBinding(data) {
+      return data.keys().hasAll(['uid', 'accountId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'accountId', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.accountId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.email == request.auth.token.email
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll(['eventId', 'eventName', 'sportKey', 'roundName', 'matchNumber', 'scoringEngine', 'participantAName', 'participantBName', 'heatParticipants', 'scheduledAt', 'venue', 'status', 'winnerName', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'eventName', 'sportKey', 'roundName', 'matchNumber', 'scoringEngine', 'participantAName', 'participantBName', 'heatParticipants', 'scheduledAt', 'venue', 'status', 'winnerName', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.eventId)
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 100
+        && data.sportKey is string && data.sportKey.size() >= 2 && data.sportKey.size() <= 48
+        && data.roundName is string && data.roundName.size() >= 1 && data.roundName.size() <= 64
+        && data.matchNumber is int && data.matchNumber >= 1 && data.matchNumber <= 1000
+        && isValidEngine(data.scoringEngine)
+        && data.participantAName is string && data.participantAName.size() >= 1 && data.participantAName.size() <= 100
+        && data.participantBName is string && data.participantBName.size() <= 100
+        && isBoundedStringArray(data.heatParticipants, 12)
+        && data.scheduledAt is timestamp
+        && data.venue is string && data.venue.size() >= 2 && data.venue.size() <= 100
+        && data.status is string && data.status in ['Scheduled', 'Live', 'Completed', 'Walkover', 'Withdrawn']
+        && data.winnerName is string && data.winnerName.size() <= 100
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScoreRecord(data) {
+      return data.keys().hasAll(['matchId', 'eventId', 'sportKey', 'scoringEngine', 'scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['matchId', 'eventId', 'sportKey', 'scoringEngine', 'scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'createdAt', 'updatedAt'])
+        && isValidId(data.matchId)
+        && isValidId(data.eventId)
+        && data.sportKey is string && data.sportKey.size() >= 2 && data.sportKey.size() <= 48
+        && isValidEngine(data.scoringEngine)
+        && data.scoreA is number && data.scoreA >= -500 && data.scoreA <= 100000
+        && data.scoreB is number && data.scoreB >= -500 && data.scoreB <= 100000
+        && data.metricLabel is string && data.metricLabel.size() <= 240
+        && data.details is map && data.details.keys().size() <= 24
+        && isBoundedMapArray(data.heatEntries, 12)
+        && data.winnerName is string && data.winnerName.size() <= 100
+        && data.status is string && data.status in ['Draft', 'Submitted', 'Corrected', 'Locked']
+        && data.correctionCount is int && data.correctionCount >= 0 && data.correctionCount <= 100
+        && (data.submittedAt == null || data.submittedAt is timestamp)
+        && (data.lockedAt == null || data.lockedAt is timestamp)
+        && isValidId(data.lastUpdatedByUid)
+        && data.lastUpdatedByUid == request.auth.uid
+        && data.lastUpdatedByName is string && data.lastUpdatedByName.size() >= 1 && data.lastUpdatedByName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScoreCorrection(data) {
+      return data.keys().hasAll(['scoreId', 'matchId', 'eventId', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && data.keys().hasOnly(['scoreId', 'matchId', 'eventId', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && isValidId(data.scoreId)
+        && isValidId(data.matchId)
+        && isValidId(data.eventId)
+        && data.previousSummary is string && data.previousSummary.size() >= 1 && data.previousSummary.size() <= 240
+        && data.newSummary is string && data.newSummary.size() >= 1 && data.newSummary.size() <= 240
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 300
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.actorRole is string && data.actorRole in ['Admin', 'SubAdmin', 'InCharge']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidScoreAudit(data) {
+      return data.keys().hasAll(['scoreId', 'matchId', 'eventId', 'action', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && data.keys().hasOnly(['scoreId', 'matchId', 'eventId', 'action', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && isValidId(data.scoreId)
+        && isValidId(data.matchId)
+        && isValidId(data.eventId)
+        && data.action is string && data.action in ['DRAFT_SAVED', 'SUBMITTED', 'CORRECTED', 'LOCKED', 'UNLOCKED', 'ADMIN_CORRECTION', 'REG_APPROVED', 'REG_REJECTED', 'ACCOUNT_CREATED', 'ACCOUNT_TOGGLED', 'EVENT_MODIFIED', 'RESULTS_PUBLISHED', 'CERTIFICATE_UPLOADED', 'SETTINGS_UPDATED']
+        && data.previousSummary is string && data.previousSummary.size() <= 240
+        && data.newSummary is string && data.newSummary.size() >= 1 && data.newSummary.size() <= 240
+        && data.reason is string && data.reason.size() <= 300
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.actorRole is string && data.actorRole in ['Admin', 'SubAdmin', 'InCharge']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditAlert(data) {
+      return data.keys().hasAll(['eventId', 'matchId', 'scoreId', 'alertType', 'severity', 'message', 'triggeredByUid', 'triggeredByName', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'matchId', 'scoreId', 'alertType', 'severity', 'message', 'triggeredByUid', 'triggeredByName', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.eventId)
+        && isValidId(data.matchId)
+        && isValidId(data.scoreId)
+        && data.alertType is string && data.alertType in ['POST_SUBMIT_CORRECTION', 'THREE_PLUS_CORRECTIONS_MATCH', 'RAPID_CORRECTIONS_10M', 'FIVE_PLUS_CORRECTIONS_INCHARGE']
+        && data.severity is string && data.severity in ['Medium', 'High', 'Critical']
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 320
+        && isValidId(data.triggeredByUid)
+        && data.triggeredByName is string && data.triggeredByName.size() >= 1 && data.triggeredByName.size() <= 100
+        && data.status is string && data.status in ['Open', 'Acknowledged', 'Resolved']
+        && data.resolvedBy is string && data.resolvedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBracket(data) {
+      return data.keys().hasAll(['eventId', 'eventName', 'totalRounds', 'championName', 'nodes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'eventName', 'totalRounds', 'championName', 'nodes', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.eventId)
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 100
+        && data.totalRounds is int && data.totalRounds >= 1 && data.totalRounds <= 5
+        && data.championName is string && data.championName.size() <= 100
+        && isBoundedMapArray(data.nodes, 32)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll(['studentUid', 'studentName', 'rollNumber', 'eventId', 'eventName', 'sportName', 'position', 'imageUrl', 'awardedDate', 'uploadedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['studentUid', 'studentName', 'rollNumber', 'eventId', 'eventName', 'sportName', 'position', 'imageUrl', 'awardedDate', 'uploadedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100
+        && data.rollNumber is string && data.rollNumber.size() >= 2 && data.rollNumber.size() <= 32
+        && isValidId(data.eventId)
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 100
+        && data.sportName is string && data.sportName.size() >= 2 && data.sportName.size() <= 64
+        && data.position is string && data.position in ['1st Place', '2nd Place', '3rd Place', 'Participation']
+        && data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 500
+        && data.awardedDate is string && data.awardedDate.size() >= 10 && data.awardedDate.size() <= 32
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientUid', 'title', 'message', 'category', 'isRead', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['recipientUid', 'title', 'message', 'category', 'isRead', 'createdBy', 'createdAt'])
+        && data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 400
+        && data.category is string && data.category in ['Registration', 'Match', 'Result', 'Account', 'Announcement']
+        && data.isRead is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll(['meetTitle', 'institutionName', 'correctionWindowMinutes', 'allowPublicRegistration', 'bannerAnnouncement', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['meetTitle', 'institutionName', 'correctionWindowMinutes', 'allowPublicRegistration', 'bannerAnnouncement', 'updatedBy', 'updatedAt'])
+        && data.meetTitle is string && data.meetTitle.size() >= 2 && data.meetTitle.size() <= 120
+        && data.institutionName is string && data.institutionName.size() >= 2 && data.institutionName.size() <= 120
+        && data.correctionWindowMinutes is int && data.correctionWindowMinutes >= 5 && data.correctionWindowMinutes <= 180
+        && data.allowPublicRegistration is bool
+        && data.bannerAnnouncement is string && data.bannerAnnouncement.size() <= 240
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isMainAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isMainAdmin() && userId != request.auth.uid;
+    }
+
+    match /sub_admin_accounts/{accountId} {
+      allow get: if isValidId(accountId) && (
+        isMainAdmin()
+        || (isVerifiedUser() && existing().assignedEmail == request.auth.token.email)
+      );
+      allow list: if isMainAdmin()
+        || (isVerifiedUser() && existing().assignedEmail == request.auth.token.email);
+      allow create: if isValidId(accountId)
+        && isMainAdmin()
+        && isValidSubAdminAccount(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(accountId)
+        && isMainAdmin()
+        && isValidSubAdminAccount(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'assignedEmail', 'assignedEventIds', 'permissions', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(accountId) && isMainAdmin();
+    }
+
+    match /sub_admin_bindings/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isMainAdmin());
+      allow list: if isMainAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidSubAdminBinding(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/sub_admin_accounts/$(incoming().accountId))
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(incoming().accountId)).data.assignedEmail == request.auth.token.email
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(incoming().accountId)).data.isActive == true;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidSubAdminBinding(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && exists(/databases/$(database)/documents/sub_admin_accounts/$(incoming().accountId))
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(incoming().accountId)).data.assignedEmail == request.auth.token.email
+        && get(/databases/$(database)/documents/sub_admin_accounts/$(incoming().accountId)).data.isActive == true
+        && incoming().diff(existing()).affectedKeys().hasOnly(['accountId']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isMainAdmin());
+    }
+
+    match /institutions/{institutionId} {
+      allow get: if isValidId(institutionId);
+      allow list: if true;
+      allow create: if isValidId(institutionId)
+        && isMainAdmin()
+        && isValidInstitution(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(institutionId)
+        && isMainAdmin()
+        && isValidInstitution(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'city', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(institutionId) && isMainAdmin();
+    }
+
+    match /sports/{sportId} {
+      allow get: if isValidId(sportId);
+      allow list: if true;
+      allow create: if isValidId(sportId)
+        && isMainAdmin()
+        && isValidSport(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(sportId)
+        && isMainAdmin()
+        && isValidSport(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sportKey', 'name', 'category', 'defaultScoringEngine', 'governingBody', 'scoringSystemLabel', 'teamSizeMin', 'teamSizeMax', 'description', 'detailedRules', 'matchExample', 'tieBreakerRule', 'ruleVersion', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(sportId) && isMainAdmin();
+    }
+
+    match /events/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create: if isValidId(eventId)
+        && (isMainAdmin() || isActiveSubAdminAny('canManageEvents'))
+        && isValidSportEvent(incoming())
+        && existsAfter(/databases/$(database)/documents/sports/$(incoming().sportId))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(eventId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(eventId, 'canManageEvents'))
+        && isValidSportEvent(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().scoringEngine == existing().scoringEngine
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'governingBody', 'scoringSystemLabel', 'ageDivision', 'matchExample', 'institutionName', 'description', 'competitionLevel', 'genderCategory', 'tournamentFormat', 'venue', 'rules', 'minAge', 'maxAge', 'registrationDeadline', 'eventDate', 'status', 'resultsPublished', 'maxParticipants', 'updatedAt']);
+      allow delete: if isValidId(eventId) && isMainAdmin();
+    }
+
+    match /registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && (
+        isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canApproveRegistrations')
+        || (isActiveSubAdminForEvent(existing().eventId, 'canUploadCertificates') && existing().status == 'Approved')
+        || (isVerifiedUser() && existing().studentUid == request.auth.uid)
+        || (isActiveInChargeForEvent(existing().eventId) && existing().status == 'Approved')
+      );
+      allow list: if isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canApproveRegistrations')
+        || (isActiveSubAdminForEvent(existing().eventId, 'canUploadCertificates') && existing().status == 'Approved')
+        || (isVerifiedUser() && existing().studentUid == request.auth.uid)
+        || (isActiveInChargeForEvent(existing().eventId) && existing().status == 'Approved');
+      allow create: if isValidId(registrationId)
+        && isVerifiedUser()
+        && isValidRegistration(incoming())
+        && registrationId == (incoming().eventId + '_' + request.auth.uid)
+        && incoming().studentUid == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().adminNote == ''
+        && incoming().reviewedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/events/$(incoming().eventId))
+        && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.registrationDeadline > request.time
+        && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.status != 'Completed'
+        && incoming().studentAge >= get(/databases/$(database)/documents/events/$(incoming().eventId)).data.minAge
+        && incoming().studentAge <= get(/databases/$(database)/documents/events/$(incoming().eventId)).data.maxAge
+        && incoming().registrationType == get(/databases/$(database)/documents/events/$(incoming().eventId)).data.registrationType;
+      allow update: if isValidId(registrationId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(existing().eventId, 'canApproveRegistrations'))
+        && isValidRegistration(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().reviewedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(registrationId) && (
+        isMainAdmin()
+        || (isVerifiedUser() && existing().studentUid == request.auth.uid && existing().status == 'Pending')
+      );
+    }
+
+    match /incharge_accounts/{accountId} {
+      allow get: if isValidId(accountId) && (
+        isMainAdmin()
+        || (isVerifiedUser() && existing().assignedEmail == request.auth.token.email)
+      );
+      allow list: if isMainAdmin()
+        || (isVerifiedUser() && existing().assignedEmail == request.auth.token.email);
+      allow create: if isValidId(accountId)
+        && isMainAdmin()
+        && isValidInChargeAccount(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(accountId)
+        && isMainAdmin()
+        && isValidInChargeAccount(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'assignedEmail', 'assignedEventIds', 'assignedMatchIds', 'expiresAt', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(accountId) && isMainAdmin();
+    }
+
+    match /incharge_bindings/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isMainAdmin());
+      allow list: if isMainAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidInChargeBinding(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId))
+        && get(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId)).data.assignedEmail == request.auth.token.email
+        && get(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId)).data.isActive == true
+        && get(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId)).data.expiresAt > request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidInChargeBinding(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && exists(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId))
+        && get(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId)).data.assignedEmail == request.auth.token.email
+        && get(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId)).data.isActive == true
+        && get(/databases/$(database)/documents/incharge_accounts/$(incoming().accountId)).data.expiresAt > request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['accountId']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isMainAdmin());
+    }
+
+    match /matches/{matchId} {
+      allow get: if isValidId(matchId);
+      allow list: if true;
+      allow create: if isValidId(matchId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(incoming().eventId, 'canManageFixtures'))
+        && isValidMatch(incoming())
+        && existsAfter(/databases/$(database)/documents/events/$(incoming().eventId))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(matchId)
+        && isValidMatch(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().scoringEngine == existing().scoringEngine
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isMainAdmin() || isActiveSubAdminForEvent(existing().eventId, 'canManageFixtures')) && incoming().diff(existing()).affectedKeys().hasOnly(['roundName', 'matchNumber', 'participantAName', 'participantBName', 'heatParticipants', 'scheduledAt', 'venue', 'status', 'winnerName', 'updatedAt']))
+          || (isActiveInChargeMatchAllowed(existing().eventId, matchId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerName', 'updatedAt']))
+        );
+      allow delete: if isValidId(matchId) && isMainAdmin();
+    }
+
+    match /scores/{scoreId} {
+      allow get: if isValidId(scoreId);
+      allow list: if true;
+      allow create: if isValidId(scoreId)
+        && isValidScoreRecord(incoming())
+        && existsAfter(/databases/$(database)/documents/matches/$(incoming().matchId))
+        && getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.eventId == incoming().eventId
+        && incoming().status in ['Draft', 'Submitted']
+        && incoming().correctionCount == 0
+        && (incoming().status == 'Draft' ? incoming().submittedAt == null : incoming().submittedAt == request.time)
+        && incoming().lockedAt == null
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isMainAdmin() || isActiveInChargeMatchAllowed(incoming().eventId, incoming().matchId));
+      allow update: if isValidId(scoreId)
+        && isValidScoreRecord(incoming())
+        && incoming().matchId == existing().matchId
+        && incoming().eventId == existing().eventId
+        && incoming().sportKey == existing().sportKey
+        && incoming().scoringEngine == existing().scoringEngine
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'updatedAt'])
+        && (
+          isMainAdmin()
+          || (
+            isActiveInChargeMatchAllowed(existing().eventId, existing().matchId)
+            && existing().status != 'Locked'
+            && (
+              (existing().status == 'Draft' && incoming().status == 'Draft' && incoming().submittedAt == null && incoming().lockedAt == null && incoming().correctionCount == 0)
+              || (existing().status == 'Draft' && incoming().status == 'Submitted' && incoming().submittedAt == request.time && incoming().lockedAt == null && incoming().correctionCount == 0)
+              || (existing().status in ['Submitted', 'Corrected'] && incoming().status == 'Corrected' && existing().submittedAt != null && request.time <= existing().submittedAt + duration.value(45, 'm') && incoming().submittedAt == existing().submittedAt && incoming().lockedAt == null && incoming().correctionCount == existing().correctionCount + 1)
+            )
+          )
+        );
+      allow delete: if isValidId(scoreId) && isMainAdmin();
+    }
+
+    match /score_corrections/{correctionId} {
+      allow get: if isValidId(correctionId) && (
+        isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit')
+        || isActiveInChargeForEvent(existing().eventId)
+      );
+      allow list: if isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit')
+        || isActiveInChargeForEvent(existing().eventId);
+      allow create: if isValidId(correctionId)
+        && isValidScoreCorrection(incoming())
+        && incoming().createdAt == request.time
+        && (
+          (isMainAdmin() && incoming().actorRole == 'Admin')
+          || (isActiveSubAdminForEvent(incoming().eventId, 'canReviewAudit') && incoming().actorRole == 'SubAdmin')
+          || (isActiveInChargeMatchAllowed(incoming().eventId, incoming().matchId) && incoming().actorRole == 'InCharge')
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /score_audit/{auditId} {
+      allow get: if isValidId(auditId) && (
+        isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit')
+        || isActiveInChargeForEvent(existing().eventId)
+      );
+      allow list: if isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit')
+        || isActiveInChargeForEvent(existing().eventId);
+      allow create: if isValidId(auditId)
+        && isValidScoreAudit(incoming())
+        && incoming().createdAt == request.time
+        && (
+          (isMainAdmin() && incoming().actorRole == 'Admin')
+          || (
+            incoming().actorRole == 'SubAdmin' && (
+              isActiveSubAdminAny('canReviewAudit')
+              || (incoming().action == 'EVENT_MODIFIED' && isActiveSubAdminAny('canManageEvents'))
+              || (incoming().action == 'RESULTS_PUBLISHED' && isActiveSubAdminForEvent(incoming().eventId, 'canManageEvents'))
+              || (incoming().action in ['REG_APPROVED', 'REG_REJECTED'] && isActiveSubAdminForEvent(incoming().eventId, 'canApproveRegistrations'))
+            )
+          )
+          || (isActiveInChargeForEvent(incoming().eventId) && incoming().actorRole == 'InCharge')
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /audit_alerts/{alertId} {
+      allow get: if isValidId(alertId) && (
+        isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit')
+        || isActiveInChargeForEvent(existing().eventId)
+      );
+      allow list: if isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit')
+        || isActiveInChargeForEvent(existing().eventId);
+      allow create: if isValidId(alertId)
+        && isValidAuditAlert(incoming())
+        && incoming().triggeredByUid == request.auth.uid
+        && incoming().status == 'Open'
+        && incoming().resolvedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isMainAdmin() || isActiveInChargeForEvent(incoming().eventId));
+      allow update: if isValidId(alertId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit'))
+        && isValidAuditAlert(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().matchId == existing().matchId
+        && incoming().scoreId == existing().scoreId
+        && incoming().triggeredByUid == existing().triggeredByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().resolvedBy == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /brackets/{bracketId} {
+      allow get: if isValidId(bracketId);
+      allow list: if true;
+      allow create: if isValidId(bracketId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(incoming().eventId, 'canManageFixtures'))
+        && isValidBracket(incoming())
+        && existsAfter(/databases/$(database)/documents/events/$(incoming().eventId))
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(bracketId)
+        && isValidBracket(incoming())
+        && incoming().eventId == existing().eventId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isMainAdmin() || isActiveSubAdminForEvent(existing().eventId, 'canManageFixtures')) && incoming().diff(existing()).affectedKeys().hasOnly(['totalRounds', 'championName', 'nodes', 'updatedAt']))
+          || (isActiveInChargeForEvent(existing().eventId) && incoming().diff(existing()).affectedKeys().hasOnly(['championName', 'nodes', 'updatedAt']))
+        );
+      allow delete: if isValidId(bracketId) && isMainAdmin();
+    }
+
+    match /certificates/{certId} {
+      allow get: if isValidId(certId) && (
+        isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canUploadCertificates')
+        || (isVerifiedUser() && existing().studentUid == request.auth.uid)
+      );
+      allow list: if isMainAdmin()
+        || isActiveSubAdminForEvent(existing().eventId, 'canUploadCertificates')
+        || (isVerifiedUser() && existing().studentUid == request.auth.uid);
+      allow create: if isValidId(certId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(incoming().eventId, 'canUploadCertificates'))
+        && isValidCertificate(incoming())
+        && existsAfter(/databases/$(database)/documents/events/$(incoming().eventId))
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(certId)
+        && (isMainAdmin() || isActiveSubAdminForEvent(existing().eventId, 'canUploadCertificates'))
+        && isValidCertificate(incoming())
+        && incoming().studentUid == existing().studentUid
+        && incoming().eventId == existing().eventId
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['position', 'imageUrl', 'awardedDate', 'updatedAt']);
+      allow delete: if isValidId(certId) && isMainAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (
+        isMainAdmin()
+        || existing().recipientUid == 'ALL'
+        || (isVerifiedUser() && existing().recipientUid == request.auth.uid)
+      );
+      allow list: if isMainAdmin()
+        || existing().recipientUid == 'ALL'
+        || (isVerifiedUser() && existing().recipientUid == request.auth.uid);
+      allow create: if isValidId(notificationId)
+        && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          isMainAdmin()
+          || isActiveSubAdminAny('canApproveRegistrations')
+          || (isActiveSubAdminAny('canUploadCertificates') && incoming().category == 'Result')
+          || (incoming().recipientUid == request.auth.uid && incoming().category == 'Registration')
+        );
+      allow update: if isValidId(notificationId)
+        && isVerifiedUser()
+        && isValidNotification(incoming())
+        && (isMainAdmin() || existing().recipientUid == request.auth.uid)
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().title == existing().title
+        && incoming().message == existing().message
+        && incoming().category == existing().category
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notificationId) && (
+        isMainAdmin()
+        || (isVerifiedUser() && existing().recipientUid == request.auth.uid)
+      );
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if true;
+      allow create: if isValidId(settingId)
+        && isMainAdmin()
+        && isValidAppSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isMainAdmin()
+        && isValidAppSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['meetTitle', 'institutionName', 'correctionWindowMinutes', 'allowPublicRegistration', 'bannerAnnouncement', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}
