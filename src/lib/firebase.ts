@@ -11,35 +11,44 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  Timestamp,
   type Firestore,
+  type FirestoreSettings,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-const firestoreDatabaseId =
+export const firestoreProjectId = firebaseConfig.projectId;
+export const firebaseWebApiKey = firebaseConfig.apiKey;
+export const firestoreDatabaseId =
   (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId ||
   'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1';
 
 /**
- * Use forced HTTP long-polling and in-memory cache so Cloud Firestore connects
- * reliably inside sandboxed preview iframes, mobile browsers, and proxied
- * networks where WebChannel streaming or IndexedDB locks trigger
- * `[code=unavailable]` warnings.
+ * Configure Firestore transport for sandboxed preview iframes, mobile browsers,
+ * and proxied networks:
+ * - `experimentalAutoDetectLongPolling: true` keeps normal WebChannel when it
+ *   works and falls back to long-polling automatically behind buffering proxies.
+ * - `useFetchStreams: false` uses XMLHttpRequest instead of Fetch ReadableStream
+ *   so proxies/extensions do not buffer chunks until the 10s backend timeout fires.
+ * - `memoryLocalCache()` avoids IndexedDB lock/timeout errors inside iframes.
  */
 function createResilientFirestore(): Firestore {
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        localCache: memoryLocalCache(),
+    const settings: FirestoreSettings & {useFetchStreams?: boolean} = {
+      experimentalAutoDetectLongPolling: true,
+      experimentalLongPollingOptions: {
+        timeoutSeconds: 15,
       },
-      firestoreDatabaseId,
-    );
+      useFetchStreams: false,
+      localCache: memoryLocalCache(),
+    };
+    return initializeFirestore(app, settings, firestoreDatabaseId);
   } catch {
     return getFirestore(app, firestoreDatabaseId);
   }
@@ -129,6 +138,195 @@ export function getWorkspaceAccessToken(): string | null {
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'barlashiva725@gmail.com';
 
+export function isOfflineOrUnavailableError(error: unknown): boolean {
+  const raw = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  return (
+    raw.includes('the client is offline') ||
+    raw.includes('client is offline') ||
+    raw.includes('code=unavailable') ||
+    raw.includes('unavailable') ||
+    raw.includes('the operation could not be completed')
+  );
+}
+
+export async function withFirestoreRetry<T>(
+  operation: () => Promise<T>,
+  delayMs: number = 900,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!isOfflineOrUnavailableError(error)) {
+      throw error;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw error;
+    }
+    try {
+      await enableNetwork(db);
+    } catch {
+      // Ignore if already enabled
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return operation();
+  }
+}
+
+interface FirestoreRestValue {
+  nullValue?: null;
+  booleanValue?: boolean;
+  integerValue?: string;
+  doubleValue?: number;
+  timestampValue?: string;
+  stringValue?: string;
+  arrayValue?: {values?: FirestoreRestValue[]};
+  mapValue?: {fields?: Record<string, FirestoreRestValue>};
+}
+
+interface FirestoreRestDocument {
+  name?: string;
+  fields?: Record<string, FirestoreRestValue>;
+}
+
+function decodeFirestoreValue(value: FirestoreRestValue): unknown {
+  if ('nullValue' in value) return null;
+  if (typeof value.booleanValue === 'boolean') return value.booleanValue;
+  if (typeof value.integerValue === 'string') return Number(value.integerValue);
+  if (typeof value.doubleValue === 'number') return value.doubleValue;
+  if (typeof value.timestampValue === 'string') {
+    const parsed = new Date(value.timestampValue);
+    return Number.isNaN(parsed.getTime()) ? value.timestampValue : Timestamp.fromDate(parsed);
+  }
+  if (typeof value.stringValue === 'string') return value.stringValue;
+  if (value.arrayValue) {
+    return (value.arrayValue.values ?? []).map(decodeFirestoreValue);
+  }
+  if (value.mapValue) {
+    return decodeFirestoreFields(value.mapValue.fields);
+  }
+  return null;
+}
+
+function decodeFirestoreFields(
+  fields?: Record<string, FirestoreRestValue>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!fields) return out;
+  for (const [key, val] of Object.entries(fields)) {
+    out[key] = decodeFirestoreValue(val);
+  }
+  return out;
+}
+
+function firestoreRestBase(): string {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firestoreProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents`;
+}
+
+async function getOptionalAuthHeader(explicitToken?: string | null): Promise<Record<string, string>> {
+  const token =
+    explicitToken ??
+    (auth.currentUser
+      ? await auth.currentUser.getIdToken().catch(() => null)
+      : null);
+  return token ? {Authorization: `Bearer ${token}`} : {};
+}
+
+/**
+ * Authenticated HTTPS REST read fallback used ONLY when Firestore's WebChannel
+ * stream reports `offline`/`unavailable` (for example behind strict proxies or
+ * sandboxed iframes). Enforces the exact same Firestore Security Rules via the
+ * caller's Firebase ID token.
+ */
+export async function fetchFirestoreDocRest<T>(
+  documentPath: string,
+  idToken?: string | null,
+): Promise<T | null> {
+  const cleanPath = documentPath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  const headers = await getOptionalAuthHeader(idToken);
+  const url = `${firestoreRestBase()}/${cleanPath}?key=${encodeURIComponent(firebaseWebApiKey)}`;
+  const resp = await fetch(url, {
+    method: 'GET',
+    headers,
+    signal: AbortSignal.timeout(8000),
+  });
+  if (resp.status === 404) {
+    return null;
+  }
+  if (!resp.ok) {
+    const bodyText = await resp.text().catch(() => '');
+    throw new Error(`Firestore REST GET ${documentPath} failed (${resp.status}): ${bodyText}`);
+  }
+  const docJson = (await resp.json()) as FirestoreRestDocument;
+  return decodeFirestoreFields(docJson.fields) as T;
+}
+
+export interface RestCollectionQueryOptions {
+  orderByField?: string;
+  orderByDirection?: 'ASCENDING' | 'DESCENDING';
+  limitCount?: number;
+  equalFilter?: {field: string; value: string};
+  idToken?: string | null;
+}
+
+export async function queryFirestoreCollectionRest<T extends {id: string}>(
+  collectionId: string,
+  options: RestCollectionQueryOptions = {},
+): Promise<T[]> {
+  const structuredQuery: Record<string, unknown> = {
+    from: [{collectionId}],
+  };
+  if (options.equalFilter) {
+    structuredQuery.where = {
+      fieldFilter: {
+        field: {fieldPath: options.equalFilter.field},
+        op: 'EQUAL',
+        value: {stringValue: options.equalFilter.value},
+      },
+    };
+  }
+  if (options.orderByField) {
+    structuredQuery.orderBy = [
+      {
+        field: {fieldPath: options.orderByField},
+        direction: options.orderByDirection ?? 'ASCENDING',
+      },
+    ];
+  }
+  if (typeof options.limitCount === 'number') {
+    structuredQuery.limit = options.limitCount;
+  }
+
+  const authHeaders = await getOptionalAuthHeader(options.idToken);
+  const url = `${firestoreRestBase()}:runQuery?key=${encodeURIComponent(firebaseWebApiKey)}`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+    },
+    body: JSON.stringify({structuredQuery}),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!resp.ok) {
+    const bodyText = await resp.text().catch(() => '');
+    throw new Error(`Firestore REST query ${collectionId} failed (${resp.status}): ${bodyText}`);
+  }
+  const rows = (await resp.json()) as Array<{document?: FirestoreRestDocument}>;
+  return rows
+    .filter((row): row is {document: FirestoreRestDocument} => Boolean(row.document))
+    .map((row) => {
+      const fullName = row.document.name ?? '';
+      const id = fullName.split('/').pop() ?? '';
+      return {
+        id,
+        ...decodeFirestoreFields(row.document.fields),
+      } as T;
+    });
+}
+
 async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
@@ -136,8 +334,27 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration. Firestore client is offline.');
+    if (error instanceof Error && isOfflineOrUnavailableError(error)) {
+      try {
+        await enableNetwork(db);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        return;
+      } catch {
+        // Verify whether HTTPS REST is reachable before flagging configuration offline
+        try {
+          const resp = await fetch(
+            `${firestoreRestBase()}/test/connection?key=${encodeURIComponent(firebaseWebApiKey)}`,
+            {method: 'GET', signal: AbortSignal.timeout(5000)},
+          );
+          if (resp.ok || resp.status === 404) {
+            return;
+          }
+        } catch {
+          // Both WebChannel and HTTPS REST unreachable
+        }
+        console.error('Please check your Firebase configuration. Firestore client is offline.');
+      }
     }
   }
 }

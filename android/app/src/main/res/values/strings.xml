@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">iSPORTS</string>
+    <string name="default_notification_channel_id">isports_alerts</string>
+    <string name="default_notification_channel_name">iSPORTS Match &amp; Results Alerts</string>
+</resources>

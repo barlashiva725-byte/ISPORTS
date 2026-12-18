@@ -6,3 +6,15 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Native Android build artifacts & secrets (never commit keys or credentials)
+android/.gradle/
+android/**/build/
+android/local.properties
+android/keystore.properties
+android/app/google-services.json
+*.jks
+*.keystore
+*.apk
+*.aab
+

@@ -1,8 +1,6 @@
-name: Build iSPORTS Android APK
+name: Build iSPORTS Capacitor APK (Legacy Web Wrapper)
 
 on:
-  push:
-    branches: ['main']
   workflow_dispatch:
 
 permissions:
@@ -30,39 +28,94 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'tools platform-tools platforms;android-35 build-tools;35.0.0'
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            SDK_ROOT="$HOME/android-sdk"
+            mkdir -p "$SDK_ROOT"
+          fi
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android command-line tools..."
+            TMP_ZIP="/tmp/cmdline-tools.zip"
+            TMP_DIR="/tmp/cmdline-tools-extract"
+            rm -rf "$TMP_DIR" "$SDK_ROOT/cmdline-tools/latest"
+            mkdir -p "$TMP_DIR" "$SDK_ROOT/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            unzip -q "$TMP_ZIP" -d "$TMP_DIR"
+            mv "$TMP_DIR/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf "$TMP_ZIP" "$TMP_DIR"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
 
       - name: Install project dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Build iSPORTS web bundle for mobile
         run: |
+          set -euo pipefail
           npx vite build --base=./
           if [ -d src/assets ]; then
             mkdir -p dist/src/assets
             cp -r src/assets/. dist/src/assets/
           fi
+          test -f dist/index.html
 
       - name: Generate native Android project with Capacitor
         run: |
+          set -euo pipefail
           npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           rm -rf android
           npx cap add android
           npx cap sync android
-          echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > android/local.properties
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
           echo "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8" >> android/gradle.properties
+
+          if [ -f android/variables.gradle ]; then
+            COMPILE_SDK="$(grep -Eo 'compileSdkVersion[[:space:]]*=[[:space:]]*[0-9]+' android/variables.gradle | grep -Eo '[0-9]+' | head -n1 || true)"
+            if [ -n "$COMPILE_SDK" ] && [ ! -d "${ANDROID_HOME}/platforms/android-${COMPILE_SDK}" ]; then
+              echo "Installing required Android platform API ${COMPILE_SDK}..."
+              yes | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses >/dev/null 2>&1 || true
+              sdkmanager --sdk_root="${ANDROID_HOME}" "platforms;android-${COMPILE_SDK}"
+            fi
+          fi
 
       - name: Build installable Android APK
         working-directory: android
         run: |
+          set -euo pipefail
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Prepare APK filename
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk iSPORTS-app.apk
+          set -euo pipefail
+          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK_SRC"
+          cp "$APK_SRC" iSPORTS-app.apk
           ls -lh iSPORTS-app.apk
 
       - name: Upload APK workflow artifact
@@ -76,11 +129,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk iSPORTS-app.apk --clobber
             gh release edit latest-apk --title "iSPORTS Android App (Latest APK)" --latest
           else
             gh release create latest-apk iSPORTS-app.apk \
+              --target "${{ github.sha }}" \
               --title "iSPORTS Android App (Latest APK)" \
               --notes "Download **iSPORTS-app.apk** below to install iSPORTS on your Android phone. Android may ask you to allow installing apps from your browser because this is a GitHub Actions debug-signed APK." \
               --latest

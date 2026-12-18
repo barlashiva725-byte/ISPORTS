@@ -6,7 +6,10 @@ let lastSyncedAtMs = 0;
 export async function syncServerTime(): Promise<number> {
   try {
     const t0 = Date.now();
-    const resp = await fetch('/api/server-time', {cache: 'no-store'});
+    const resp = await fetch('/api/server-time', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(4000),
+    });
     if (!resp.ok) return cachedOffsetMs;
     const t1 = Date.now();
     const data = (await resp.json()) as {serverTimeMs?: number};

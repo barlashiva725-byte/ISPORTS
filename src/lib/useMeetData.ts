@@ -1,6 +1,14 @@
 import {useCallback, useEffect, useState} from 'react';
 import {collection, getDocs, limit, orderBy, query} from 'firebase/firestore';
-import {db, OperationType, reportFirestoreActionError} from './firebase';
+import {
+  db,
+  isOfflineOrUnavailableError,
+  OperationType,
+  queryFirestoreCollectionRest,
+  reportFirestoreActionError,
+  withFirestoreRetry,
+  type RestCollectionQueryOptions,
+} from './firebase';
 import type {
   AppSettings,
   Institution,
@@ -41,13 +49,31 @@ export function useMeetData(): MeetDataState {
     const failedPaths: string[] = [];
     let firstFriendlyError: string | null = null;
 
-    const loadCollection = async <T,>(
+    const loadCollection = async <T extends {id: string}>(
       path: string,
       loader: () => Promise<T[]>,
+      restOptions?: RestCollectionQueryOptions,
     ): Promise<T[] | null> => {
       try {
-        return await loader();
+        return await withFirestoreRetry(loader);
       } catch (err) {
+        if (isOfflineOrUnavailableError(err)) {
+          try {
+            return await queryFirestoreCollectionRest<T>(path, restOptions);
+          } catch (restErr) {
+            const msg = reportFirestoreActionError(
+              restErr,
+              OperationType.LIST,
+              path,
+              `Unable to load ${path}.`,
+            );
+            failedPaths.push(path);
+            if (!firstFriendlyError) {
+              firstFriendlyError = msg;
+            }
+            return null;
+          }
+        }
         const msg = reportFirestoreActionError(
           err,
           OperationType.LIST,
@@ -72,43 +98,71 @@ export function useMeetData(): MeetDataState {
         instData,
         settingsData,
       ] = await Promise.all([
-        loadCollection('sports', async () => {
-          const snap = await getDocs(
-            query(collection(db, 'sports'), orderBy('name'), limit(120)),
-          );
-          return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Sport, 'id'>)}));
-        }),
-        loadCollection('events', async () => {
-          const snap = await getDocs(
-            query(collection(db, 'events'), orderBy('eventDate', 'asc'), limit(100)),
-          );
-          return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<SportEvent, 'id'>)}));
-        }),
-        loadCollection('matches', async () => {
-          const snap = await getDocs(
-            query(collection(db, 'matches'), orderBy('matchNumber', 'asc'), limit(150)),
-          );
-          return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Match, 'id'>)}));
-        }),
-        loadCollection('scores', async () => {
-          const snap = await getDocs(query(collection(db, 'scores'), limit(150)));
-          return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ScoreRecord, 'id'>)}));
-        }),
-        loadCollection('brackets', async () => {
-          const snap = await getDocs(query(collection(db, 'brackets'), limit(50)));
-          return snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<TournamentBracket, 'id'>),
-          }));
-        }),
-        loadCollection('institutions', async () => {
-          const snap = await getDocs(query(collection(db, 'institutions'), limit(50)));
-          return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Institution, 'id'>)}));
-        }),
-        loadCollection('app_settings', async () => {
-          const snap = await getDocs(query(collection(db, 'app_settings'), limit(5)));
-          return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<AppSettings, 'id'>)}));
-        }),
+        loadCollection<Sport>(
+          'sports',
+          async () => {
+            const snap = await getDocs(
+              query(collection(db, 'sports'), orderBy('name'), limit(120)),
+            );
+            return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Sport, 'id'>)}));
+          },
+          {orderByField: 'name', orderByDirection: 'ASCENDING', limitCount: 120},
+        ),
+        loadCollection<SportEvent>(
+          'events',
+          async () => {
+            const snap = await getDocs(
+              query(collection(db, 'events'), orderBy('eventDate', 'asc'), limit(100)),
+            );
+            return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<SportEvent, 'id'>)}));
+          },
+          {orderByField: 'eventDate', orderByDirection: 'ASCENDING', limitCount: 100},
+        ),
+        loadCollection<Match>(
+          'matches',
+          async () => {
+            const snap = await getDocs(
+              query(collection(db, 'matches'), orderBy('matchNumber', 'asc'), limit(150)),
+            );
+            return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Match, 'id'>)}));
+          },
+          {orderByField: 'matchNumber', orderByDirection: 'ASCENDING', limitCount: 150},
+        ),
+        loadCollection<ScoreRecord>(
+          'scores',
+          async () => {
+            const snap = await getDocs(query(collection(db, 'scores'), limit(150)));
+            return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<ScoreRecord, 'id'>)}));
+          },
+          {limitCount: 150},
+        ),
+        loadCollection<TournamentBracket>(
+          'brackets',
+          async () => {
+            const snap = await getDocs(query(collection(db, 'brackets'), limit(50)));
+            return snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<TournamentBracket, 'id'>),
+            }));
+          },
+          {limitCount: 50},
+        ),
+        loadCollection<Institution>(
+          'institutions',
+          async () => {
+            const snap = await getDocs(query(collection(db, 'institutions'), limit(50)));
+            return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<Institution, 'id'>)}));
+          },
+          {limitCount: 50},
+        ),
+        loadCollection<AppSettings>(
+          'app_settings',
+          async () => {
+            const snap = await getDocs(query(collection(db, 'app_settings'), limit(5)));
+            return snap.docs.map((d) => ({id: d.id, ...(d.data() as Omit<AppSettings, 'id'>)}));
+          },
+          {limitCount: 5},
+        ),
       ]);
 
       if (sportsData !== null) setSports(sportsData);
