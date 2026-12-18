@@ -41,5 +41,6 @@
 ## Automation Files
 
 - `.github/workflows/deploy-web.yml` — Builds and deploys the web app to **GitHub Pages**.
-- `.github/workflows/build-android-apk.yml` — Builds **`iSPORTS-app.apk`** with Capacitor 7 + Android SDK 35 and publishes it to **GitHub Releases (`latest-apk`)**.
-- `capacitor.config.json` — Android app metadata (`in.indian.isports`, `iSPORTS`).
+- `.github/workflows/android-apk.yml` — Builds the native Kotlin + Jetpack Compose Android APK (**`iSPORTS-v1.0.0-debug.apk`**, package `com.indian.isports`) with Java 21, Android SDK 35, and Gradle 8.11.1.
+- `.github/workflows/build-android-apk.yml` — Legacy Capacitor APK workflow (manual `workflow_dispatch` only; never overwrites the native `android/` project).
+- `capacitor.config.json` — Android app metadata (`com.indian.isports`, `iSPORTS`).

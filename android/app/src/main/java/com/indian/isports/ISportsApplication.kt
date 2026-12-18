@@ -1,4 +1,4 @@
-package in.indian.isports
+package com.indian.isports
 
 import android.app.Application
 import android.app.NotificationChannel

@@ -1,4 +1,4 @@
-package in.indian.isports.ui.screens
+package com.indian.isports.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,9 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import in.indian.isports.data.model.MatchItem
-import in.indian.isports.data.model.UserRole
-import in.indian.isports.ui.viewmodel.ISportsUiState
+import com.indian.isports.data.model.MatchItem
+import com.indian.isports.data.model.UserRole
+import com.indian.isports.ui.viewmodel.ISportsUiState
 
 @Composable
 fun InChargeScreen(

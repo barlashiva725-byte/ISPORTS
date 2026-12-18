@@ -1,4 +1,4 @@
-package in.indian.isports.ui.theme
+package com.indian.isports.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme

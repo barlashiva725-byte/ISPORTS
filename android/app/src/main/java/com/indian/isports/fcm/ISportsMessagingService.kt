@@ -1,4 +1,4 @@
-package in.indian.isports.fcm
+package com.indian.isports.fcm
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -8,7 +8,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import in.indian.isports.R
+import com.indian.isports.R
 
 class ISportsMessagingService : FirebaseMessagingService() {
 

@@ -23,11 +23,11 @@ val hasReleaseSigning =
         releaseKeyPassword != null
 
 android {
-    namespace = "in.indian.isports"
+    namespace = "com.indian.isports"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "in.indian.isports"
+        applicationId = "com.indian.isports"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

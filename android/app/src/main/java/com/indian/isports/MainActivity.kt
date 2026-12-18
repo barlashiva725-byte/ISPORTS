@@ -1,4 +1,4 @@
-package in.indian.isports
+package com.indian.isports
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -42,13 +42,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import in.indian.isports.ui.screens.AdminScreen
-import in.indian.isports.ui.screens.AuthScreen
-import in.indian.isports.ui.screens.HomeScreen
-import in.indian.isports.ui.screens.InChargeScreen
-import in.indian.isports.ui.screens.StudentScreen
-import in.indian.isports.ui.theme.ISportsTheme
-import in.indian.isports.ui.viewmodel.ISportsViewModel
+import com.indian.isports.ui.screens.AdminScreen
+import com.indian.isports.ui.screens.AuthScreen
+import com.indian.isports.ui.screens.HomeScreen
+import com.indian.isports.ui.screens.InChargeScreen
+import com.indian.isports.ui.screens.StudentScreen
+import com.indian.isports.ui.theme.ISportsTheme
+import com.indian.isports.ui.viewmodel.ISportsViewModel
 
 private data class NavDestination(val label: String, val icon: ImageVector)
 

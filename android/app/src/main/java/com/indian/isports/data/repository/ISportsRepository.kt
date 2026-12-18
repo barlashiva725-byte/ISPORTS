@@ -1,4 +1,4 @@
-package in.indian.isports.data.repository
+package com.indian.isports.data.repository
 
 import android.net.Uri
 import com.google.firebase.FirebaseApp
@@ -12,25 +12,25 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.FirebaseStorage
-import in.indian.isports.BuildConfig
-import in.indian.isports.data.model.AuditAlertItem
-import in.indian.isports.data.model.CertificateItem
-import in.indian.isports.data.model.EligibilityResult
-import in.indian.isports.data.model.InChargeAccount
-import in.indian.isports.data.model.MatchItem
-import in.indian.isports.data.model.MedalRow
-import in.indian.isports.data.model.NotificationItem
-import in.indian.isports.data.model.RegistrationItem
-import in.indian.isports.data.model.ScoreAuditItem
-import in.indian.isports.data.model.ScoreRecord
-import in.indian.isports.data.model.ScoringEngine
-import in.indian.isports.data.model.SportEvent
-import in.indian.isports.data.model.SportItem
-import in.indian.isports.data.model.StandingRow
-import in.indian.isports.data.model.SubAdminAccount
-import in.indian.isports.data.model.SubAdminPermissions
-import in.indian.isports.data.model.UserProfile
-import in.indian.isports.data.model.UserRole
+import com.indian.isports.BuildConfig
+import com.indian.isports.data.model.AuditAlertItem
+import com.indian.isports.data.model.CertificateItem
+import com.indian.isports.data.model.EligibilityResult
+import com.indian.isports.data.model.InChargeAccount
+import com.indian.isports.data.model.MatchItem
+import com.indian.isports.data.model.MedalRow
+import com.indian.isports.data.model.NotificationItem
+import com.indian.isports.data.model.RegistrationItem
+import com.indian.isports.data.model.ScoreAuditItem
+import com.indian.isports.data.model.ScoreRecord
+import com.indian.isports.data.model.ScoringEngine
+import com.indian.isports.data.model.SportEvent
+import com.indian.isports.data.model.SportItem
+import com.indian.isports.data.model.StandingRow
+import com.indian.isports.data.model.SubAdminAccount
+import com.indian.isports.data.model.SubAdminPermissions
+import com.indian.isports.data.model.UserProfile
+import com.indian.isports.data.model.UserRole
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
@@ -423,39 +423,70 @@ class ISportsRepository {
         val summary = "${match.participantAName}: $scoreA vs ${match.participantBName}: $scoreB ($winner)"
         val prevSummary = existing?.metricLabel?.ifBlank { "${existing.scoreA} - ${existing.scoreB}" } ?: "New Entry"
         val isCorrection = existing != null && (existing.status == "Submitted" || existing.status == "Corrected")
+        if (existing?.status == "Locked" && actorRole != "Admin") {
+            error("This score is locked by Main Admin.")
+        }
+        val existingSubmittedAtMs = existing?.submittedAtMs
+        if (isCorrection && actorRole == "InCharge") {
+            if (existingSubmittedAtMs == null || System.currentTimeMillis() - existingSubmittedAtMs > CORRECTION_WINDOW_MS) {
+                error("45-minute score correction window has expired. Contact Main Admin.")
+            }
+            if (correctionReason.trim().length < 5) {
+                error("Enter a correction reason (minimum 5 characters).")
+            }
+        }
         val nextStatus = if (isCorrection && targetStatus == "Submitted") "Corrected" else targetStatus
         val nextCorrectionCount = if (isCorrection) existing!!.correctionCount + 1 else (existing?.correctionCount ?: 0)
         val docRef = db.collection("scores").document(match.id)
+        val submittedAtValue: Any? = when {
+            existingSubmittedAtMs != null -> Timestamp(
+                existingSubmittedAtMs / 1000L,
+                ((existingSubmittedAtMs % 1000L) * 1_000_000L).toInt(),
+            )
+            nextStatus == "Submitted" -> FieldValue.serverTimestamp()
+            else -> null
+        }
+        val lockedAtValue: Any? = if (nextStatus == "Locked") FieldValue.serverTimestamp() else null
 
-        val payload = hashMapOf<String, Any?>(
-            "matchId" to match.id,
-            "eventId" to match.eventId,
-            "sportKey" to match.sportKey,
-            "scoringEngine" to match.scoringEngine.name,
-            "scoreA" to scoreA,
-            "scoreB" to scoreB,
-            "metricLabel" to summary.take(240),
-            "details" to emptyMap<String, Any>(),
-            "heatEntries" to emptyList<Map<String, Any>>(),
-            "winnerName" to winner,
-            "status" to nextStatus,
-            "correctionCount" to nextCorrectionCount,
-            "submittedAt" to when {
-                existing?.submittedAtMs != null -> Timestamp(existing.submittedAtMs / 1000L, ((existing.submittedAtMs % 1000L) * 1_000_000L).toInt())
-                nextStatus == "Submitted" -> FieldValue.serverTimestamp()
-                else -> null
-            },
-            "lockedAt" to if (nextStatus == "Locked") FieldValue.serverTimestamp() else null,
-            "lastUpdatedByUid" to user.uid,
-            "lastUpdatedByName" to actorName.take(100),
-            "updatedAt" to FieldValue.serverTimestamp(),
-        )
         if (existing == null) {
-            payload["createdAt"] = FieldValue.serverTimestamp()
+            val payload = hashMapOf<String, Any?>(
+                "matchId" to match.id,
+                "eventId" to match.eventId,
+                "sportKey" to match.sportKey,
+                "scoringEngine" to match.scoringEngine.name,
+                "scoreA" to scoreA,
+                "scoreB" to scoreB,
+                "metricLabel" to summary.take(240),
+                "details" to emptyMap<String, Any>(),
+                "heatEntries" to emptyList<Map<String, Any>>(),
+                "winnerName" to winner,
+                "status" to nextStatus,
+                "correctionCount" to nextCorrectionCount,
+                "submittedAt" to submittedAtValue,
+                "lockedAt" to lockedAtValue,
+                "lastUpdatedByUid" to user.uid,
+                "lastUpdatedByName" to actorName.take(100),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
             docRef.set(payload).await()
         } else {
-            val updates = payload.filterKeys { it !in setOf("matchId", "eventId", "sportKey", "scoringEngine", "createdAt") }
-            docRef.update(updates).await()
+            // Use varargs update(field, value, ...) so nullable timestamp values are accepted cleanly in Kotlin 2.0.
+            docRef.update(
+                "scoreA", scoreA,
+                "scoreB", scoreB,
+                "metricLabel", summary.take(240),
+                "details", emptyMap<String, Any>(),
+                "heatEntries", emptyList<Map<String, Any>>(),
+                "winnerName", winner,
+                "status", nextStatus,
+                "correctionCount", nextCorrectionCount,
+                "submittedAt", submittedAtValue,
+                "lockedAt", lockedAtValue,
+                "lastUpdatedByUid", user.uid,
+                "lastUpdatedByName", actorName.take(100),
+                "updatedAt", FieldValue.serverTimestamp(),
+            ).await()
         }
 
         if (isCorrection && correctionReason.trim().length >= 5) {
@@ -520,13 +551,11 @@ class ISportsRepository {
         val db = requireDb()
         val nextStatus = if (lock) "Locked" else "Submitted"
         db.collection("scores").document(score.id).update(
-            mapOf(
-                "status" to nextStatus,
-                "lockedAt" to if (lock) FieldValue.serverTimestamp() else null,
-                "lastUpdatedByUid" to adminUid,
-                "lastUpdatedByName" to adminName.take(100),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            ),
+            "status", nextStatus,
+            "lockedAt", if (lock) FieldValue.serverTimestamp() else null,
+            "lastUpdatedByUid", adminUid,
+            "lastUpdatedByName", adminName.take(100),
+            "updatedAt", FieldValue.serverTimestamp(),
         ).await()
         writeAuditEntry(
             scoreId = score.id,

@@ -1,4 +1,4 @@
-package in.indian.isports.ui.screens
+package com.indian.isports.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,11 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import in.indian.isports.data.model.AuditAlertItem
-import in.indian.isports.data.model.RegistrationItem
-import in.indian.isports.data.model.ScoreRecord
-import in.indian.isports.data.model.UserRole
-import in.indian.isports.ui.viewmodel.ISportsUiState
+import com.indian.isports.data.model.AuditAlertItem
+import com.indian.isports.data.model.RegistrationItem
+import com.indian.isports.data.model.ScoreRecord
+import com.indian.isports.data.model.UserRole
+import com.indian.isports.ui.viewmodel.ISportsUiState
 
 @Composable
 fun AdminScreen(

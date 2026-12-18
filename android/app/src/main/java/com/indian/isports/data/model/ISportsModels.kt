@@ -1,4 +1,4 @@
-package in.indian.isports.data.model
+package com.indian.isports.data.model
 
 enum class UserRole(val label: String) {
     PUBLIC("Public Viewer"),

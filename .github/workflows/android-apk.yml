@@ -99,6 +99,7 @@ jobs:
         working-directory: android
         run: |
           set -euo pipefail
+          gradle clean --no-daemon
           gradle assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK output
@@ -109,6 +110,14 @@ jobs:
           cp "$APK_PATH" iSPORTS-v1.0.0-debug.apk
           ls -lh iSPORTS-v1.0.0-debug.apk
           sha256sum iSPORTS-v1.0.0-debug.apk
+          AAPT2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          if [ -x "$AAPT2" ]; then
+            BADGING="$("$AAPT2" dump badging iSPORTS-v1.0.0-debug.apk | head -n 1)"
+            echo "$BADGING"
+            echo "$BADGING" | grep -q "name='com.indian.isports'"
+            echo "$BADGING" | grep -q "versionName='1.0.0'"
+            echo "$BADGING" | grep -q "versionCode='1'"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
