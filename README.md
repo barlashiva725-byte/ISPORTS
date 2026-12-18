@@ -6,26 +6,24 @@
 
 ## 🌐 Open iSPORTS Web App
 
-- **Live Web App (Instant Access):** [Open iSPORTS](https://ais-pre-67tj3pm7jwsoicu2zrenyv-436628555920.asia-east1.run.app)
-- **GitHub Pages (Auto-Deployed on every push to `main`):**
-  Enable once under **Settings → Pages → Source → GitHub Actions**.
-  After the `Deploy iSPORTS Web App (GitHub Pages)` workflow finishes, GitHub will show your live clickable link (`https://<your-username>.github.io/<repo-name>/`).
+- **Live Web App:** [Open iSPORTS](https://ais-pre-67tj3pm7jwsoicu2zrenyv-436628555920.asia-east1.run.app)
+- **GitHub Pages:** [https://barlashiva725-byte.github.io/ISPORTS/](https://barlashiva725-byte.github.io/ISPORTS/)
+  *(Enable once under **Settings → Pages → Source → GitHub Actions**.)*
 
-> **Custom Domain (`www.isports.indian.in`):** See **Admin Console → Settings** for Google Cloud Run domain mapping and DNS CNAME instructions (`ghs.googlehosted.com`).
-> **Note for GitHub Pages:** GitHub Pages hosts the frontend only (no Node/Express server routes like `/api/server-time` or GitHub OAuth push). Firebase Auth, Firestore, Google Calendar, and Google Drive work directly from the browser; add your GitHub Pages domain to **Firebase Authentication → Authorized domains** if you use it for login.
+> **Note:** GitHub Pages hosts the frontend only (no Express backend routes). Firebase Auth, Firestore, Google Calendar, and Google Drive run directly from the browser—add `barlashiva725-byte.github.io` under **Firebase Authentication → Authorized domains** if signing in there.
 
 ---
 
 ## 📱 Download iSPORTS Android APK (Mobile)
 
-Every push to `main` automatically runs **Actions → Build iSPORTS Android APK** (using Capacitor + Android SDK on GitHub's cloud runners—no local Android Studio required) and publishes the installable file to **GitHub Releases**.
+- **Latest Release APK:** [Download iSPORTS-app.apk](https://github.com/barlashiva725-byte/ISPORTS/releases/latest)
 
-1. On your Android phone, open this repository on GitHub.
-2. Tap **Releases → iSPORTS Android App (Latest APK)**.
-3. Download **`iSPORTS-app.apk`** and tap it to install.
+1. Open the link above on your Android phone (or tap **Releases → iSPORTS Android App (Latest APK)** in this repository).
+2. Download **`iSPORTS-app.apk`** and tap it to install.
    *(If prompted, allow your browser to install apps from this source.)*
 
-> To trigger a fresh APK build anytime, open **Actions → Build iSPORTS Android APK → Run workflow**.
+> If the APK release is not visible yet, open **Actions → Build iSPORTS Android APK → Run workflow**.
+> *(GitHub Actions sometimes reports a temporary `Failed to connect to github.com port 443` error during checkout—simply click **Re-run all jobs** when GitHub's network recovers.)*
 
 ---
 
@@ -35,13 +33,13 @@ Every push to `main` automatically runs **Actions → Build iSPORTS Android APK*
 - **4 Role-Based Portals**: Student Athlete, Scoring In-Charge (offline queue + 45-minute auto-lock), Sub-Administrator, and Main Administrator.
 - **Automated 6-Point Eligibility Check** for solo and team registrations.
 - **Live Standings, Tie-Aware Rankings (1,1,3,4), Medal Tables & Knockout Brackets**.
-- **Google Calendar & Google Drive Sync** (built-in inside Student Portal, Admin Console, and `/workspace`).
+- **Google Calendar & Google Drive Sync** inside Student Portal, Admin Console, and `/workspace`.
 - **PWA Support** — installable on Android and iOS directly from the browser too.
 
 ---
 
-## Included Automation Files
+## Automation Files
 
-- `.github/workflows/deploy-web.yml` — Automatically builds and deploys the iSPORTS web app to **GitHub Pages**.
-- `.github/workflows/build-android-apk.yml` — Automatically builds **`iSPORTS-app.apk`** with Capacitor and publishes it to **GitHub Releases**.
+- `.github/workflows/deploy-web.yml` — Builds and deploys the web app to **GitHub Pages**.
+- `.github/workflows/build-android-apk.yml` — Builds **`iSPORTS-app.apk`** with Capacitor 7 + Android SDK 35 and publishes it to **GitHub Releases (`latest-apk`)**.
 - `capacitor.config.json` — Android app metadata (`in.indian.isports`, `iSPORTS`).

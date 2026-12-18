@@ -9,14 +9,43 @@ import {
   inMemoryPersistence,
   type Auth,
 } from 'firebase/auth';
-import {doc, getDocFromServer, getFirestore} from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 const firestoreDatabaseId =
   (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId ||
   'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1';
-export const db = getFirestore(app, firestoreDatabaseId);
+
+/**
+ * Use forced HTTP long-polling and in-memory cache so Cloud Firestore connects
+ * reliably inside sandboxed preview iframes, mobile browsers, and proxied
+ * networks where WebChannel streaming or IndexedDB locks trigger
+ * `[code=unavailable]` warnings.
+ */
+function createResilientFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
+      },
+      firestoreDatabaseId,
+    );
+  } catch {
+    return getFirestore(app, firestoreDatabaseId);
+  }
+}
+
+export const db = createResilientFirestore();
 
 /**
  * Use localStorage/sessionStorage/in-memory persistence instead of IndexedDB default
@@ -101,6 +130,9 @@ export function getWorkspaceAccessToken(): string | null {
 export const BOOTSTRAP_ADMIN_EMAIL = 'barlashiva725@gmail.com';
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
