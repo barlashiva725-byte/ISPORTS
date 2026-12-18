@@ -11,6 +11,7 @@ import {InChargePortal} from './pages/InChargePortal';
 import {PublicPortal} from './pages/PublicPortal';
 import {StandingsAndBrackets} from './pages/StandingsAndBrackets';
 import {StudentPortal} from './pages/StudentPortal';
+import {WorkspacePortal} from './pages/WorkspacePortal';
 
 function AppShell() {
   const [currentPath, setCurrentPath] = useState<string>(() =>
@@ -67,6 +68,9 @@ function AppShell() {
     }
     if (currentPath === '/brackets') {
       return <StandingsAndBrackets mode="brackets" meetData={meetData} />;
+    }
+    if (currentPath.startsWith('/workspace')) {
+      return <WorkspacePortal meetData={meetData} navigate={navigate} />;
     }
     if (currentPath.startsWith('/student')) {
       return <StudentPortal meetData={meetData} routeSearch={currentSearch} navigate={navigate} />;

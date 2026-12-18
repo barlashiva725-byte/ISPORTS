@@ -1,13 +1,102 @@
 import {initializeApp} from 'firebase/app';
-import {getAuth, GoogleAuthProvider} from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  initializeAuth,
+  inMemoryPersistence,
+  type Auth,
+} from 'firebase/auth';
 import {doc, getDocFromServer, getFirestore} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+const firestoreDatabaseId =
+  (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId ||
+  'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1';
+export const db = getFirestore(app, firestoreDatabaseId);
+
+/**
+ * Use localStorage/sessionStorage/in-memory persistence instead of IndexedDB default
+ * to prevent `Firebase: An internal AuthError has occurred: DB_TIMEOUT (auth/internal-error)`
+ * in sandboxed iframes, throttled browsers, or locked IndexedDB tabs.
+ */
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createResilientAuth();
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({prompt: 'select_account'});
+
+/**
+ * Complete Google Calendar & Google Drive OAuth scopes configured for this app.
+ * Keep separate from basic login so everyday sign-in stays lightweight while
+ * Google Calendar & Drive connect requests all approved Workspace scopes.
+ */
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/calendar',
+  'https://www.googleapis.com/auth/calendar.acls',
+  'https://www.googleapis.com/auth/calendar.acls.readonly',
+  'https://www.googleapis.com/auth/calendar.app.created',
+  'https://www.googleapis.com/auth/calendar.calendarlist',
+  'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+  'https://www.googleapis.com/auth/calendar.calendars',
+  'https://www.googleapis.com/auth/calendar.calendars.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.events.freebusy',
+  'https://www.googleapis.com/auth/calendar.events.owned',
+  'https://www.googleapis.com/auth/calendar.events.owned.readonly',
+  'https://www.googleapis.com/auth/calendar.events.public.readonly',
+  'https://www.googleapis.com/auth/calendar.events.readonly',
+  'https://www.googleapis.com/auth/calendar.freebusy',
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.settings.readonly',
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.activity',
+  'https://www.googleapis.com/auth/drive.activity.readonly',
+  'https://www.googleapis.com/auth/drive.appdata',
+  'https://www.googleapis.com/auth/drive.apps.readonly',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.install',
+  'https://www.googleapis.com/auth/drive.meet.readonly',
+  'https://www.googleapis.com/auth/drive.metadata',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
+  'https://www.googleapis.com/auth/drive.photos.readonly',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.scripts',
+] as const;
+
+export const workspaceGoogleProvider = new GoogleAuthProvider();
+for (const scope of WORKSPACE_SCOPES) {
+  workspaceGoogleProvider.addScope(scope);
+}
+workspaceGoogleProvider.setCustomParameters({prompt: 'select_account'});
+
+// In-memory cache ONLY for Google Workspace OAuth access token (never localStorage/sessionStorage).
+let cachedWorkspaceAccessToken: string | null = null;
+
+export function setWorkspaceAccessToken(token: string | null): void {
+  cachedWorkspaceAccessToken = token;
+}
+
+export function getWorkspaceAccessToken(): string | null {
+  return cachedWorkspaceAccessToken;
+}
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'barlashiva725@gmail.com';
 
@@ -100,7 +189,7 @@ export function extractUserErrorMessage(
   if (lower.includes('client is offline') || lower.includes('unavailable') || lower.includes('network')) {
     return 'Network or Firestore connection unavailable. Check your internet connection and retry.';
   }
-  if (lower.includes('deadline-exceeded') || lower.includes('timed out')) {
+  if (lower.includes('deadline-exceeded') || lower.includes('timed out') || lower.includes('db_timeout')) {
     return 'Request timed out. Please retry in a moment.';
   }
   return inner.trim() || fallback;
@@ -119,4 +208,3 @@ export function reportFirestoreActionError(
   }
   return extractUserErrorMessage(error, fallback);
 }
-

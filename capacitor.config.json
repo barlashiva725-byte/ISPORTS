@@ -1,0 +1,8 @@
+{
+  "appId": "in.indian.isports",
+  "appName": "iSPORTS",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

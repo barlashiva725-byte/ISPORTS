@@ -1,12 +1,17 @@
 import type {SportCategory} from '../types/isports';
 
+const ASSET_BASE =
+  (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || '/';
+
+const assetUrl = (relPath: string): string => `${ASSET_BASE}${relPath.replace(/^\/+/, '')}`;
+
 export const APP_IMAGES = {
-  heroArena: '/src/assets/images/hero_sports_arena_1797278181209.jpg',
-  trackAthletics: '/src/assets/images/discipline_track_athletics_1797278181557.jpg',
-  kabaddiTeam: '/src/assets/images/discipline_kabaddi_team_1797278180178.jpg',
-  liveScoring: '/src/assets/images/discipline_live_scoring_1797278181777.jpg',
-  championshipPodium: '/src/assets/images/discipline_championship_podium_1797278180726.jpg',
-  campusCrest: '/src/assets/images/campus_polytechnic_crest_1797278181133.jpg',
+  heroArena: assetUrl('src/assets/images/hero_sports_arena_1797278181209.jpg'),
+  trackAthletics: assetUrl('src/assets/images/discipline_track_athletics_1797278181557.jpg'),
+  kabaddiTeam: assetUrl('src/assets/images/discipline_kabaddi_team_1797278180178.jpg'),
+  liveScoring: assetUrl('src/assets/images/discipline_live_scoring_1797278181777.jpg'),
+  championshipPodium: assetUrl('src/assets/images/discipline_championship_podium_1797278180726.jpg'),
+  campusCrest: assetUrl('src/assets/images/campus_polytechnic_crest_1797278181133.jpg'),
 } as const;
 
 export interface CategoryColorTheme {

@@ -10,6 +10,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import {GoogleSignInButton} from './GoogleSignInButton';
 import {useAuth} from '../context/AuthContext';
 import {PORTAL_ROLE_THEMES, type PortalRoleKind} from '../lib/sportTheme';
 
@@ -329,20 +330,15 @@ export const PortalAuthCard: React.FC<PortalAuthCardProps> = ({
           </div>
         )}
 
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div>
-            <p className={`text-xs font-semibold ${roleTheme.badgeTextClass}`}>
-              {roleTheme.title} · {roleTheme.subtitle}
-            </p>
-            <h3 className="mt-1 text-2xl font-bold text-slate-900">
-              {mode === 'signup'
-                ? 'Create Student Athlete Account'
-                : mode === 'reset'
-                  ? 'Reset Account Password'
-                  : `${roleTheme.title} Sign In`}
-            </h3>
-            <p className="mt-1 text-xs text-slate-600 leading-relaxed">{roleTheme.description}</p>
-          </div>
+        <div>
+          <h3 className="text-2xl font-bold text-slate-900">
+            {mode === 'signup'
+              ? 'Create Student Account'
+              : mode === 'reset'
+                ? 'Reset Password'
+                : `${roleTheme.title} Login`}
+          </h3>
+          <p className="mt-1 text-xs text-slate-600 leading-relaxed">{roleTheme.description}</p>
         </div>
 
         {/* Mode Switcher */}
@@ -409,35 +405,26 @@ export const PortalAuthCard: React.FC<PortalAuthCardProps> = ({
         )}
 
         {/* Primary Google Instant Sign-In / Sign-Up */}
-        <div className={`rounded-xl border p-4 space-y-3 ${roleTheme.surfaceTintClass}`}>
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-900">
-              {isStudent
-                ? 'Instant Google Sign-In & Student Sign-Up'
-                : `Authorized ${roleTheme.title} Google Account`}
-            </span>
-            <span className="font-mono text-[11px] text-slate-600">Pre-verified</span>
-          </div>
-          <button
-            type="button"
+        <div className={`rounded-xl border p-4 space-y-2.5 ${roleTheme.surfaceTintClass}`}>
+          <GoogleSignInButton
             disabled={signingIn}
             onClick={() => void handleGoogleAuth()}
-            className={`w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg disabled:opacity-60 transition-colors ${roleTheme.buttonClass}`}
-          >
-            <LogIn className="w-4 h-4" aria-hidden="true" />
-            {signingIn
-              ? 'Connecting...'
-              : isStudent
-                ? 'Continue with Google (Login / Sign Up)'
-                : `Sign in as ${roleTheme.title} with Google`}
-          </button>
+            label={
+              signingIn
+                ? 'Connecting...'
+                : isStudent
+                  ? 'Continue with Google'
+                  : `Sign in with Google`
+            }
+            className="w-full"
+          />
           {!isStudent && (
-            <p className="text-[11px] text-slate-600">
+            <p className="text-[11px] text-slate-600 text-center">
               {role === 'incharge'
-                ? 'Use the exact Gmail / Google address assigned by the Meet Admin in In-Charge Accounts.'
+                ? 'Use the Google email assigned by the Meet Admin.'
                 : role === 'subadmin'
-                  ? 'Use the exact email assigned by the Main Admin in Sub-Admin Permissions.'
-                  : 'Main Administrators sign in using their registered institutional admin account.'}
+                  ? 'Use the email assigned in Sub-Admin Permissions.'
+                  : 'Use your registered institutional administrator Google account.'}
             </p>
           )}
         </div>

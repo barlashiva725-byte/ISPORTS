@@ -1,9 +1,14 @@
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  inMemoryPersistence,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -28,6 +33,8 @@ import {
   googleProvider,
   OperationType,
   reportFirestoreActionError,
+  setWorkspaceAccessToken,
+  workspaceGoogleProvider,
 } from '../lib/firebase';
 import {getTrustedNowMs, syncServerTime} from '../lib/serverTime';
 import type {
@@ -52,11 +59,15 @@ interface AuthContextValue {
   inChargeActive: boolean;
   inChargeExpired: boolean;
   unreadNotificationsCount: number;
+  workspaceToken: string | null;
+  workspaceConnecting: boolean;
   authError: string | null;
   authNotice: string | null;
   signingIn: boolean;
   clearAuthFeedback: () => void;
   signInWithGoogle: () => Promise<User | null>;
+  connectGoogleWorkspace: () => Promise<string | null>;
+  clearWorkspaceToken: () => void;
   signInWithEmail: (email: string, password: string) => Promise<User | null>;
   signUpWithEmail: (email: string, password: string, fullName: string) => Promise<User | null>;
   resendVerificationEmail: () => Promise<boolean>;
@@ -67,8 +78,16 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function isDbTimeoutError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  return raw.includes('DB_TIMEOUT') || raw.includes('auth/internal-error');
+}
+
 function formatFirebaseAuthError(error: unknown, fallback: string): string {
   const raw = error instanceof Error ? error.message : String(error);
+  if (raw.includes('DB_TIMEOUT') || raw.includes('auth/internal-error')) {
+    return 'Browser storage timed out during sign-in. Close extra tabs for this app or allow site storage/popups, then click Sign In again.';
+  }
   if (raw.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Switch to Sign In instead.';
   }
@@ -76,7 +95,7 @@ function formatFirebaseAuthError(error: unknown, fallback: string): string {
     return 'Incorrect email or password. Double-check your credentials or reset your password.';
   }
   if (raw.includes('auth/user-not-found')) {
-    return 'No account found for that email. Switch to Create Account to sign up.';
+    return 'No account found for that email. Switch to Student Sign Up to create one.';
   }
   if (raw.includes('auth/weak-password')) {
     return 'Password must be at least 6 characters long.';
@@ -85,19 +104,19 @@ function formatFirebaseAuthError(error: unknown, fallback: string): string {
     return 'Please enter a valid email address.';
   }
   if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password login is not enabled in Firebase Authentication yet. Use Google Sign-In for instant verified access.';
+    return 'Email/Password login is not enabled in Firebase Authentication yet. Use Google Sign-In instead.';
   }
   if (raw.includes('auth/popup-closed-by-user')) {
     return 'Google Sign-In popup was closed before completing login.';
   }
   if (raw.includes('auth/popup-blocked')) {
-    return 'Browser blocked the Google Sign-In popup. Allow popups for this site and click Sign In again.';
+    return 'Browser blocked the Google Sign-In popup. Allow popups for this site and try again.';
   }
   if (raw.includes('auth/cancelled-popup-request')) {
     return 'Another Sign-In window is already open. Complete or close it and try again.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
-    return 'This domain is not yet allowlisted under Firebase Authentication > Settings > Authorized domains.';
+    return 'This domain is not allowlisted under Firebase Authentication > Authorized domains.';
   }
   if (raw.includes('auth/network-request-failed')) {
     return 'Network error while contacting authentication servers. Check your connection and retry.';
@@ -105,7 +124,26 @@ function formatFirebaseAuthError(error: unknown, fallback: string): string {
   if (raw.includes('auth/too-many-requests')) {
     return 'Too many attempts. Please wait a minute before trying again.';
   }
+  if (raw.includes('auth/user-mismatch')) {
+    return 'Selected Google account does not match your current session. Please sign in with the same account or sign out first.';
+  }
   return error instanceof Error ? error.message : fallback;
+}
+
+async function runWithPersistenceRetry<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (err) {
+    if (!isDbTimeoutError(err)) throw err;
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+      return await action();
+    } catch (retryErr) {
+      if (!isDbTimeoutError(retryErr)) throw retryErr;
+      await setPersistence(auth, inMemoryPersistence);
+      return await action();
+    }
+  }
 }
 
 export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) => {
@@ -116,9 +154,21 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   const [subAdminAccount, setSubAdminAccount] = useState<SubAdminAccount | null>(null);
   const [inChargeAccount, setInChargeAccount] = useState<InChargeAccount | null>(null);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [workspaceToken, setWorkspaceTokenState] = useState<string | null>(null);
+  const [workspaceConnecting, setWorkspaceConnecting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const isSigningInRef = useRef(false);
+
+  const updateWorkspaceToken = useCallback((token: string | null) => {
+    setWorkspaceAccessToken(token);
+    setWorkspaceTokenState(token);
+  }, []);
+
+  const clearWorkspaceToken = useCallback(() => {
+    updateWorkspaceToken(null);
+  }, [updateWorkspaceToken]);
 
   const clearAuthFeedback = useCallback(() => {
     setAuthError(null);
@@ -138,7 +188,6 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     await syncServerTime();
     const trustedNow = getTrustedNowMs();
 
-    // Unverified email/password accounts cannot query protected Firestore collections yet
     if (!currentUser.emailVerified) {
       setProfile(null);
       setIsMainAdmin(false);
@@ -148,7 +197,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       return;
     }
 
-    // 1. Load Student/User Profile
+    // 1. Student / User Profile
     try {
       const profileSnap = await getDoc(doc(db, 'users', currentUser.uid));
       setProfile(profileSnap.exists() ? (profileSnap.data() as UserProfile) : null);
@@ -157,7 +206,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       setProfile(null);
     }
 
-    // 2. Check Main Admin status (Bootstrap email or /admins/{uid})
+    // 2. Main Admin check (Bootstrap email or /admins/{uid})
     const isBootstrap =
       Boolean(currentUser.emailVerified) &&
       (currentUser.email || '').toLowerCase() === BOOTSTRAP_ADMIN_EMAIL;
@@ -176,7 +225,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     const exactEmail = currentUser.email || '';
     const lowerEmail = exactEmail.toLowerCase();
 
-    // 3. Check Sub-Admin assignment by verified email & sync binding
+    // 3. Sub-Admin assignment & binding
     if (exactEmail && currentUser.emailVerified) {
       try {
         let subSnap = await getDocs(
@@ -227,7 +276,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       setSubAdminAccount(null);
     }
 
-    // 4. Check In-Charge Account assignment by verified email & sync binding
+    // 4. In-Charge assignment & binding
     if (exactEmail && currentUser.emailVerified) {
       try {
         let snap = await getDocs(
@@ -254,8 +303,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         const activeAcct = accounts.find(
           (a) => a.isActive && a.expiresAt.toMillis() > trustedNow,
         );
-        const chosen = activeAcct ?? accounts[0] ?? null;
-        setInChargeAccount(chosen);
+        setInChargeAccount(activeAcct ?? accounts[0] ?? null);
 
         if (activeAcct) {
           const bindingRef = doc(db, 'incharge_bindings', currentUser.uid);
@@ -282,7 +330,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       setInChargeAccount(null);
     }
 
-    // 5. Load unread notifications count
+    // 5. Unread notifications count
     if (currentUser.emailVerified) {
       try {
         const notifQ = query(
@@ -310,40 +358,94 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
+      if (!nextUser && !isSigningInRef.current) {
+        updateWorkspaceToken(null);
+      }
       try {
         await loadUserRoleData(nextUser);
       } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Failed to load account context.');
+        setAuthError(formatFirebaseAuthError(err, 'Failed to load account context.'));
       } finally {
         setAuthReady(true);
       }
     });
     return unsubscribe;
-  }, [loadUserRoleData]);
+  }, [loadUserRoleData, updateWorkspaceToken]);
 
   const signInWithGoogle = useCallback(async () => {
     setSigningIn(true);
+    isSigningInRef.current = true;
     setAuthError(null);
     setAuthNotice(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await runWithPersistenceRetry(() => signInWithPopup(auth, googleProvider));
       await loadUserRoleData(cred.user);
       return cred.user;
     } catch (error) {
       setAuthError(formatFirebaseAuthError(error, 'Google Sign-In failed.'));
       return null;
     } finally {
+      isSigningInRef.current = false;
       setSigningIn(false);
     }
   }, [loadUserRoleData]);
 
+  const connectGoogleWorkspace = useCallback(async (): Promise<string | null> => {
+    setWorkspaceConnecting(true);
+    isSigningInRef.current = true;
+    setAuthError(null);
+    setAuthNotice(null);
+    try {
+      const current = auth.currentUser;
+      const hasGoogleProvider = Boolean(
+        current?.providerData.some((p) => p.providerId === 'google.com'),
+      );
+      const cred = await runWithPersistenceRetry(async () => {
+        if (current && hasGoogleProvider) {
+          try {
+            return await reauthenticateWithPopup(current, workspaceGoogleProvider);
+          } catch (reauthErr) {
+            const msg = reauthErr instanceof Error ? reauthErr.message : String(reauthErr);
+            if (msg.includes('auth/user-mismatch')) {
+              return signInWithPopup(auth, workspaceGoogleProvider);
+            }
+            throw reauthErr;
+          }
+        }
+        return signInWithPopup(auth, workspaceGoogleProvider);
+      });
+      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+      const accessToken = oauthCred?.accessToken ?? null;
+      if (!accessToken) {
+        throw new Error(
+          'Google did not return an access token for Calendar & Drive. Please try again and approve permissions.',
+        );
+      }
+      updateWorkspaceToken(accessToken);
+      setUser(cred.user);
+      await loadUserRoleData(cred.user);
+      return accessToken;
+    } catch (error) {
+      setAuthError(
+        formatFirebaseAuthError(error, 'Could not connect Google Calendar & Drive.'),
+      );
+      return null;
+    } finally {
+      isSigningInRef.current = false;
+      setWorkspaceConnecting(false);
+    }
+  }, [loadUserRoleData, updateWorkspaceToken]);
+
   const signInWithEmail = useCallback(
     async (email: string, password: string) => {
       setSigningIn(true);
+      isSigningInRef.current = true;
       setAuthError(null);
       setAuthNotice(null);
       try {
-        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await runWithPersistenceRetry(() =>
+          signInWithEmailAndPassword(auth, email.trim(), password),
+        );
         await loadUserRoleData(cred.user);
         if (!cred.user.emailVerified) {
           setAuthNotice('Check your inbox and verify your email address to unlock portal actions.');
@@ -353,6 +455,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         setAuthError(formatFirebaseAuthError(error, 'Email sign-in failed.'));
         return null;
       } finally {
+        isSigningInRef.current = false;
         setSigningIn(false);
       }
     },
@@ -362,10 +465,13 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
   const signUpWithEmail = useCallback(
     async (email: string, password: string, fullName: string) => {
       setSigningIn(true);
+      isSigningInRef.current = true;
       setAuthError(null);
       setAuthNotice(null);
       try {
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await runWithPersistenceRetry(() =>
+          createUserWithEmailAndPassword(auth, email.trim(), password),
+        );
         if (fullName.trim()) {
           await updateProfile(cred.user, {displayName: fullName.trim().slice(0, 100)});
         }
@@ -379,6 +485,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         setAuthError(formatFirebaseAuthError(error, 'Account creation failed.'));
         return null;
       } finally {
+        isSigningInRef.current = false;
         setSigningIn(false);
       }
     },
@@ -421,6 +528,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
 
   const signOut = useCallback(async () => {
     await firebaseSignOut(auth);
+    updateWorkspaceToken(null);
     setProfile(null);
     setIsMainAdmin(false);
     setSubAdminAccount(null);
@@ -428,7 +536,7 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     setUnreadNotificationsCount(0);
     setAuthError(null);
     setAuthNotice(null);
-  }, []);
+  }, [updateWorkspaceToken]);
 
   const [, setRefreshTick] = useState(0);
 
@@ -471,11 +579,15 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         inChargeActive,
         inChargeExpired,
         unreadNotificationsCount,
+        workspaceToken,
+        workspaceConnecting,
         authError,
         authNotice,
         signingIn,
         clearAuthFeedback,
         signInWithGoogle,
+        connectGoogleWorkspace,
+        clearWorkspaceToken,
         signInWithEmail,
         signUpWithEmail,
         resendVerificationEmail,

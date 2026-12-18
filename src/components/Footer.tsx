@@ -71,26 +71,26 @@ export const Footer: React.FC<FooterProps> = ({navigate}) => {
               </a>
             </div>
             <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-emerald-300">Logins &amp; Sign Up</p>
+              <p className="text-xs font-semibold text-emerald-300">Portals &amp; Sync</p>
               <a
-                href="/signup"
+                href="/login"
                 onClick={(e) => {
                   e.preventDefault();
-                  navigate('/signup');
+                  navigate('/login');
                 }}
                 className="block text-slate-300 hover:text-white transition-colors"
               >
-                Student Sign Up
+                Sign In / Student Sign Up
               </a>
               <a
-                href="/student/login"
+                href="/workspace"
                 onClick={(e) => {
                   e.preventDefault();
-                  navigate('/student/login');
+                  navigate('/workspace');
                 }}
                 className="block text-slate-300 hover:text-white transition-colors"
               >
-                Student Login
+                Google Calendar &amp; Drive
               </a>
               <a
                 href="/incharge/login"
@@ -100,7 +100,7 @@ export const Footer: React.FC<FooterProps> = ({navigate}) => {
                 }}
                 className="block text-slate-300 hover:text-white transition-colors"
               >
-                Scoring In-Charge Login
+                Scoring In-Charge
               </a>
               <a
                 href="/admin/login"
@@ -110,7 +110,7 @@ export const Footer: React.FC<FooterProps> = ({navigate}) => {
                 }}
                 className="block text-slate-300 hover:text-white transition-colors"
               >
-                Admin / Sub-Admin Login
+                Admin Console
               </a>
             </div>
           </div>

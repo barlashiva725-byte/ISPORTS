@@ -26,6 +26,7 @@ import {
 } from 'firebase/firestore';
 import {ResilientPhoto} from '../components/ArenaGraphic';
 import {CertificatePreview} from '../components/CertificatePreview';
+import {GoogleWorkspaceHub} from '../components/GoogleWorkspaceHub';
 import {PortalAuthCard} from '../components/PortalAuthCard';
 import {useAuth} from '../context/AuthContext';
 import {db, OperationType, reportFirestoreActionError} from '../lib/firebase';
@@ -58,6 +59,7 @@ type StudentTab =
   | 'matches'
   | 'achievements'
   | 'notifications'
+  | 'workspace'
   | 'profile';
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -509,14 +511,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </h1>
               </div>
 
-              <div className="space-y-2.5 text-xs text-slate-200 pt-6 border-t border-white/15">
-                <p className="font-semibold text-white">Included in your Student Account:</p>
-                <ul className="space-y-1.5 list-disc list-inside">
-                  <li>Automated 6-point age, gender, and deadline eligibility check</li>
-                  <li>Solo and full squad team registration tracking</li>
-                  <li>Live match fixtures, verified scores, and inbox notifications</li>
-                  <li>Official winner certificate photo archive &amp; download</li>
-                </ul>
+              <div className="space-y-2 text-xs text-slate-200 pt-6 border-t border-white/15">
+                <p>
+                  Manage your athlete profile, register for campus sports, sync schedules to Google Calendar, and download official certificates.
+                </p>
               </div>
             </div>
           </div>
@@ -573,6 +571,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 {id: 'matches', label: `Matches & Results (${myRelevantMatches.length})`},
                 {id: 'achievements', label: `Certificates (${myCertificates.length})`},
                 {id: 'notifications', label: `Inbox (${unreadCount})`},
+                {id: 'workspace', label: 'Calendar & Drive'},
                 {id: 'profile', label: profile ? 'Profile' : 'Complete Profile'},
               ].map((tab) => (
                 <button
@@ -1144,6 +1143,18 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             {profileSaving ? 'Saving Profile...' : 'Save Student Profile'}
           </button>
         </form>
+      )}
+
+      {activeTab === 'workspace' && (
+        <GoogleWorkspaceHub
+          meetData={meetData}
+          mode="student"
+          defaultEvents={(() => {
+            const regEventIds = new Set(myRegistrations.map((r) => r.eventId));
+            const registered = meetData.events.filter((e) => regEventIds.has(e.id));
+            return registered.length > 0 ? registered : meetData.events;
+          })()}
+        />
       )}
 
       {/* Registration Submission Modal */}

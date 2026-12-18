@@ -44,6 +44,7 @@ import {
 import {ResilientPhoto} from '../components/ArenaGraphic';
 import {BracketView} from '../components/BracketView';
 import {CertificatePreview} from '../components/CertificatePreview';
+import {GoogleWorkspaceHub} from '../components/GoogleWorkspaceHub';
 import {PortalAuthCard} from '../components/PortalAuthCard';
 import {SpecializedScoringEditor} from '../components/SpecializedScoringEditor';
 import {useAuth} from '../context/AuthContext';
@@ -119,6 +120,7 @@ type AdminTab =
   | 'certificates'
   | 'notifications'
   | 'reports'
+  | 'workspace'
   | 'settings';
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
@@ -2123,13 +2125,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               </div>
 
               <div className="space-y-2 text-xs text-slate-200 pt-4 border-t border-white/15">
-                <p className="font-semibold text-white">Administrative Privileges:</p>
-                <ul className="space-y-1.5 list-disc list-inside">
-                  <li>Configure 40+ Indian sport profiles, rules &amp; events</li>
-                  <li>Approve student &amp; team entries and generate knockout draws</li>
-                  <li>Issue expiring Scoring In-Charge &amp; scoped Sub-Admin accounts</li>
-                  <li>Resolve audit alerts, upload certificates &amp; export CSV/JSON</li>
-                </ul>
+                <p>
+                  Configure sports, approve entries, manage brackets, sync schedules to Google Calendar, archive reports to Drive, and resolve audit alerts.
+                </p>
               </div>
             </div>
           </div>
@@ -2189,6 +2187,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     {id: 'certificates', label: 'Certificates', show: canDo('canUploadCertificates')},
     {id: 'notifications', label: 'Broadcasts', show: isMainAdmin},
     {id: 'reports', label: 'Reports', show: true},
+    {id: 'workspace', label: 'Calendar & Drive', show: true},
     {id: 'settings', label: 'Settings', show: isMainAdmin},
   ];
   const tabs = allTabs.filter((t) => t.show);
@@ -4017,6 +4016,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* TAB: Google Calendar & Drive Workspace */}
+      {activeTab === 'workspace' && (
+        <GoogleWorkspaceHub
+          meetData={meetData}
+          mode="admin"
+          defaultEvents={scopedEvents}
+        />
       )}
 
       {/* TAB 12: Platform Settings, GitHub Private Repo & Google Cloud Domain Deployment */}

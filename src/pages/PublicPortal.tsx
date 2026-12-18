@@ -189,10 +189,10 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({meetData, navigate}) 
               </button>
               <button
                 type="button"
-                onClick={() => focusPortalAccess('incharge', 'login')}
+                onClick={() => navigate('/workspace')}
                 className="inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-slate-900/80 border border-white/25 rounded-lg hover:bg-slate-900 transition-colors whitespace-nowrap shrink-0"
               >
-                All Portals &amp; Logins
+                Calendar &amp; Drive
               </button>
             </div>
           </div>
@@ -251,30 +251,6 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({meetData, navigate}) 
               </div>
             </div>
           </div>
-
-          <div className="mt-5 pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-            <button
-              type="button"
-              onClick={() => focusPortalAccess('student', 'login')}
-              className="hover:text-emerald-300 underline font-medium"
-            >
-              Student Login
-            </button>
-            <button
-              type="button"
-              onClick={() => focusPortalAccess('incharge', 'login')}
-              className="hover:text-orange-300 underline font-medium"
-            >
-              In-Charge Login
-            </button>
-            <button
-              type="button"
-              onClick={() => focusPortalAccess('admin', 'login')}
-              className="hover:text-indigo-300 underline font-medium"
-            >
-              Admin Console
-            </button>
-          </div>
         </div>
       </section>
 
@@ -322,117 +298,35 @@ export const PublicPortal: React.FC<PublicPortalProps> = ({meetData, navigate}) 
         </div>
       </section>
 
-      {/* Unified Portals, Logins & Student Sign-Up Hub */}
+      {/* Unified Portal Sign-In & Student Sign-Up */}
       <section
         ref={authHubRef}
         id="portals-auth-hub"
-        className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white rounded-2xl border border-slate-800 p-6 sm:p-8 lg:p-10 space-y-8"
+        className="bg-gradient-to-br from-slate-900 via-slate-900 to-blue-950 text-white rounded-2xl border border-slate-800 p-6 sm:p-8 lg:p-10"
       >
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/10 pb-6">
-          <div>
-            <p className="text-xs font-semibold text-amber-300">
-              All Role Logins &amp; Student Account Sign-Up
-            </p>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-5 space-y-4">
+            <p className="text-xs font-semibold text-amber-300">Unified Portal Access</p>
             <h2
-              className="mt-1 font-display-athletic font-bold text-white tracking-tight"
+              className="font-display-athletic font-bold text-white tracking-tight leading-tight"
               style={{fontSize: 'clamp(1.85rem, 3vw, 2.75rem)'}}
             >
               Sign In or Create Your iSPORTS Account
             </h2>
-            <p className="mt-1 text-sm text-slate-300 max-w-2xl">
-              Choose your portal role below to log in with Google or Email &amp; Password, or create a brand-new Student Athlete account right from the home page.
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Students, Scoring In-Charge officials, Sub-Admins, and Main Administrators all authenticate through one portal. Connect Google Calendar &amp; Drive anytime to sync meet schedules and save reports.
             </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => navigate('/signup')}
-              className="px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 rounded-lg hover:bg-amber-300 transition-colors whitespace-nowrap"
+              onClick={() => navigate('/workspace')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-950 bg-amber-400 rounded-lg hover:bg-amber-300 transition-colors"
             >
-              Full-Screen Sign Up
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/login')}
-              className="px-4 py-2 text-xs font-semibold text-white bg-white/10 border border-white/20 rounded-lg hover:bg-white/20 transition-colors whitespace-nowrap"
-            >
-              Dedicated Login Page
+              Open Google Calendar &amp; Drive
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: 4 Color-Coded Role Cards with Photography */}
-          <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {(['student', 'incharge', 'subadmin', 'admin'] as const).map((roleId) => {
-              const roleCard = PORTAL_ROLE_THEMES[roleId];
-              const isSelected = hubRole === roleId;
-              return (
-                <div
-                  key={roleId}
-                  className={`rounded-xl overflow-hidden bg-white text-slate-900 border transition-transform duration-150 flex flex-col justify-between ${
-                    isSelected
-                      ? 'border-amber-400 ring-2 ring-amber-400/70'
-                      : 'border-slate-700/60 hover:-translate-y-0.5'
-                  }`}
-                >
-                  <div className="relative h-28 bg-slate-900 overflow-hidden">
-                    <ResilientPhoto
-                      src={roleCard.imageUrl}
-                      alt={roleCard.title}
-                      className="w-full h-full object-cover"
-                      fallbackTitle={roleCard.title}
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent"
-                    />
-                    <div className={`absolute top-0 inset-x-0 h-1.5 ${roleCard.topBarClass}`} />
-                    <div className="absolute bottom-2.5 left-3.5 right-3.5 text-white">
-                      <p className="text-[11px] font-medium text-slate-200">{roleCard.subtitle}</p>
-                      <h3 className="text-base font-bold leading-tight">{roleCard.title}</h3>
-                    </div>
-                  </div>
-
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
-                      {roleCard.description}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => focusPortalAccess(roleId, 'login')}
-                        className={`flex-1 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${roleCard.buttonClass}`}
-                      >
-                        {roleId === 'student' ? 'Login' : roleCard.ctaLabel}
-                      </button>
-                      {roleId === 'student' ? (
-                        <button
-                          type="button"
-                          onClick={() => focusPortalAccess('student', 'signup')}
-                          className="px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap"
-                        >
-                          Sign Up
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => navigate(roleCard.route)}
-                          className="px-2.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors whitespace-nowrap"
-                        >
-                          Open
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Right: Live Interactive Login / Sign-Up Form Card */}
-          <div className="lg:col-span-6 text-slate-900">
+          <div className="lg:col-span-7 text-slate-900">
             <PortalAuthCard
               initialRole={hubRole}
               initialMode={hubMode}

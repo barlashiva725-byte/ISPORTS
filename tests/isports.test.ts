@@ -545,6 +545,10 @@ test('GitHub private push packager excludes secrets, node_modules, dist, uploads
   assert.equal(paths.has('server.ts'), true);
   assert.equal(paths.has('src/App.tsx'), true);
   assert.equal(paths.has('.env.example'), true);
+  assert.equal(paths.has('README.md'), true);
+  assert.equal(paths.has('capacitor.config.json'), true);
+  assert.equal(paths.has('.github/workflows/deploy-web.yml'), true);
+  assert.equal(paths.has('.github/workflows/build-android-apk.yml'), true);
   assert.equal(paths.has('.env'), false);
   for (const p of paths) {
     assert.equal(p.startsWith('node_modules/'), false);

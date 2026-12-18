@@ -163,13 +163,13 @@ function readFirebaseConfig(): {apiKey: string; projectId: string; databaseId: s
       return {
         apiKey: parsed.apiKey || '',
         projectId: parsed.projectId || '',
-        databaseId: parsed.firestoreDatabaseId || '(default)',
+        databaseId: parsed.firestoreDatabaseId || 'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1',
       };
     }
   } catch {
     // Ignore read error
   }
-  return {apiKey: '', projectId: '', databaseId: '(default)'};
+  return {apiKey: '', projectId: '', databaseId: 'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1'};
 }
 
 interface VerifiedFirebaseUser {
