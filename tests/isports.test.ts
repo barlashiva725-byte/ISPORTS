@@ -430,12 +430,37 @@ test('Student profile validation and 6-point eligibility checks block ineligible
     institutionName: 'Govt. Polytechnic College, Nalgonda',
     gender: 'Male',
     phone: '9876543210',
+    role: 'Student',
+    approvalStatus: 'Approved',
+    verificationStatus: 'Verified',
+    reviewedBy: 'admin_1',
+    adminNote: '',
     createdAt: ts(1000),
     updatedAt: ts(1000),
   };
 
   const openEvt = makeEvent({id: 'evt_open', minAge: 16, maxAge: 24, genderCategory: 'Men'});
   assert.equal(evaluateEligibility(user, profile, openEvt, [], 1000).eligible, true);
+
+  const pendingProfile: UserProfile = {
+    ...profile,
+    approvalStatus: 'Pending',
+    verificationStatus: 'Unverified',
+    reviewedBy: '',
+  };
+  const pendingRes = evaluateEligibility(user, pendingProfile, openEvt, [], 1000);
+  assert.equal(pendingRes.eligible, false);
+  assert.equal(pendingRes.profileApprovedOk, false);
+
+  const rejectedProfile: UserProfile = {
+    ...profile,
+    approvalStatus: 'Rejected',
+    verificationStatus: 'Unverified',
+    adminNote: 'Invalid roll number',
+  };
+  const rejectedRes = evaluateEligibility(user, rejectedProfile, openEvt, [], 1000);
+  assert.equal(rejectedRes.eligible, false);
+  assert.ok(rejectedRes.blockingReason?.includes('Invalid roll number'));
 
   const womenEvt = makeEvent({id: 'evt_women', genderCategory: 'Women'});
   const genderRes = evaluateEligibility(user, profile, womenEvt, [], 1000);

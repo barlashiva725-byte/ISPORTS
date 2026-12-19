@@ -1314,6 +1314,52 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   };
 
+  const handleReviewStudentProfile = async (
+    student: UserProfile,
+    nextStatus: 'Approved' | 'Rejected',
+  ) => {
+    if (!user || !canDo('canApproveRegistrations')) return;
+    const note = (reviewNotes[`profile_${student.uid}`] || '')
+      .trim()
+      .slice(0, VALIDATION_LIMITS.ADMIN_NOTE_MAX);
+    const verificationStatus = nextStatus === 'Approved' ? 'Verified' : 'Unverified';
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', student.uid), {
+        approvalStatus: nextStatus,
+        verificationStatus,
+        adminNote: note,
+        reviewedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      const ntfId = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      batch.set(doc(db, 'notifications', ntfId), {
+        recipientUid: student.uid,
+        title: `Student Profile ${nextStatus}`,
+        message: note
+          ? `Your athlete profile status is now ${nextStatus} (${verificationStatus}). Note: ${note}`
+          : `Your athlete profile has been ${nextStatus.toLowerCase()} (${verificationStatus}).`,
+        category: 'Account',
+        isRead: false,
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      await loadAdminData();
+      setAdminMsg({
+        type: 'ok',
+        text: `${student.fullName}'s student profile marked ${nextStatus} (${verificationStatus}).`,
+      });
+    } catch (error) {
+      setAdminMsg({
+        type: 'err',
+        text: reportFirestoreActionError(error, OperationType.UPDATE, `users/${student.uid}`),
+      });
+    }
+  };
+
   const handleCreateInCharge = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !isMainAdmin) return;
@@ -3041,7 +3087,89 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       {/* TAB 4: Registrations Queue */}
       {activeTab === 'registrations' && canDo('canApproveRegistrations') && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-xl font-bold text-slate-900">Student Profile Verification Queue</h2>
+              <p className="text-xs text-slate-500">
+                New student accounts start as Pending / Unverified and must be approved before registering for events.
+              </p>
+            </div>
+            {students.length === 0 ? (
+              <div className="p-6 text-center text-sm text-slate-600">
+                No student profiles submitted yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {students.map((st) => {
+                  const status = st.approvalStatus || 'Pending';
+                  const verified = st.verificationStatus || 'Unverified';
+                  return (
+                    <div
+                      key={st.uid}
+                      className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <span className="font-semibold text-slate-800">{st.role || 'Student'}</span>
+                          <span>·</span>
+                          <span
+                            className={`font-bold ${
+                              status === 'Approved'
+                                ? 'text-emerald-700'
+                                : status === 'Rejected'
+                                  ? 'text-red-700'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {status} ({verified})
+                          </span>
+                        </div>
+                        <p className="mt-1 text-base font-bold text-slate-900">
+                          {st.fullName} ({st.rollNumber})
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          {st.email} · {st.department} · {st.gender} · Age: {st.age} yrs
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Verification note..."
+                          value={reviewNotes[`profile_${st.uid}`] ?? st.adminNote ?? ''}
+                          onChange={(e) =>
+                            setReviewNotes((prev) => ({
+                              ...prev,
+                              [`profile_${st.uid}`]: e.target.value,
+                            }))
+                          }
+                          className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg w-44"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleReviewStudentProfile(st, 'Approved')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleReviewStudentProfile(st, 'Rejected')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200">
             <h2 className="text-xl font-bold text-slate-900">Student Registrations Queue</h2>
             <p className="text-xs text-slate-500">
@@ -3118,6 +3246,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               ))}
             </div>
           )}
+          </div>
         </div>
       )}
 

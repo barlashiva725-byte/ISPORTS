@@ -97,6 +97,7 @@ export function validateProfileForm(input: {
 export interface EligibilityCheckResult {
   loggedInOk: boolean;
   profileOk: boolean;
+  profileApprovedOk: boolean;
   deadlineOpenOk: boolean;
   ageWithinLimitsOk: boolean;
   genderOk: boolean;
@@ -115,6 +116,11 @@ export function evaluateEligibility(
 ): EligibilityCheckResult {
   const loggedInOk = Boolean(user && user.emailVerified);
   const profileOk = Boolean(profile && profile.age >= 10);
+  const profileApprovedOk = Boolean(
+    profileOk &&
+      profile?.approvalStatus === 'Approved' &&
+      profile?.verificationStatus === 'Verified',
+  );
   const deadlineMs = event.registrationDeadline.toMillis();
   const deadlineOpenOk = deadlineMs > trustedNowMs && event.status !== 'Completed';
 
@@ -137,6 +143,11 @@ export function evaluateEligibility(
     blockingReason = 'Sign in with a verified student account to register.';
   } else if (!profileOk) {
     blockingReason = 'Complete your student profile (Roll Number & Date of Birth) first.';
+  } else if (!profileApprovedOk) {
+    blockingReason =
+      profile?.approvalStatus === 'Rejected'
+        ? `Student profile rejected${profile.adminNote ? `: ${profile.adminNote}` : '. Update your details and ask an admin to re-review.'}`
+        : 'Student profile is Pending admin verification. You can register after approval.';
   } else if (!deadlineOpenOk) {
     blockingReason = 'Registration closed — deadline has passed or event completed.';
   } else if (!ageWithinLimitsOk) {
@@ -150,12 +161,19 @@ export function evaluateEligibility(
   return {
     loggedInOk,
     profileOk,
+    profileApprovedOk,
     deadlineOpenOk,
     ageWithinLimitsOk,
     genderOk,
     noDuplicateOk,
     eligible:
-      loggedInOk && profileOk && deadlineOpenOk && ageWithinLimitsOk && genderOk && noDuplicateOk,
+      loggedInOk &&
+      profileOk &&
+      profileApprovedOk &&
+      deadlineOpenOk &&
+      ageWithinLimitsOk &&
+      genderOk &&
+      noDuplicateOk,
     blockingReason,
     existingRegistration: existing,
   };

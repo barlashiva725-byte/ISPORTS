@@ -72,6 +72,9 @@ export type AlertStatus = 'Open' | 'Acknowledged' | 'Resolved';
 export type CertificatePosition = '1st Place' | '2nd Place' | '3rd Place' | 'Participation';
 export type NotificationCategory = 'Registration' | 'Match' | 'Result' | 'Account' | 'Announcement';
 
+export type ProfileApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+export type ProfileVerificationStatus = 'Unverified' | 'Verified';
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -83,6 +86,11 @@ export interface UserProfile {
   institutionName: string;
   gender: 'Male' | 'Female' | 'Other';
   phone: string;
+  role: 'Student';
+  approvalStatus: ProfileApprovalStatus;
+  verificationStatus: ProfileVerificationStatus;
+  reviewedBy: string;
+  adminNote: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

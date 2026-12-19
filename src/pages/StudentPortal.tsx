@@ -308,25 +308,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     try {
       if (profile) {
-        await setDoc(
-          userRef,
-          {
-            uid: user.uid,
-            email: user.email,
-            fullName: fullName.trim().slice(0, VALIDATION_LIMITS.NAME_MAX),
-            rollNumber: rollNumber.trim().slice(0, VALIDATION_LIMITS.ROLL_MAX),
-            dob: dob.trim(),
-            age,
-            department: department.trim().slice(0, VALIDATION_LIMITS.DEPT_MAX),
-            institutionName: cleanInstitution,
-            gender,
-            phone: phone.trim().slice(0, VALIDATION_LIMITS.PHONE_MAX),
-            createdAt: profile.createdAt,
-            updatedAt: serverTimestamp(),
-          },
-          {merge: true},
-        );
+        // Owner updates modify ONLY permitted profile fields; protected fields remain immutable.
+        await updateDoc(userRef, {
+          fullName: fullName.trim().slice(0, VALIDATION_LIMITS.NAME_MAX),
+          rollNumber: rollNumber.trim().slice(0, VALIDATION_LIMITS.ROLL_MAX),
+          dob: dob.trim(),
+          age,
+          department: department.trim().slice(0, VALIDATION_LIMITS.DEPT_MAX),
+          institutionName: cleanInstitution,
+          gender,
+          phone: phone.trim().slice(0, VALIDATION_LIMITS.PHONE_MAX),
+          updatedAt: serverTimestamp(),
+        });
       } else {
+        // First-time student onboarding always starts as Student / Pending / Unverified.
         await setDoc(userRef, {
           uid: user.uid,
           email: user.email,
@@ -338,12 +333,21 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           institutionName: cleanInstitution,
           gender,
           phone: phone.trim().slice(0, VALIDATION_LIMITS.PHONE_MAX),
+          role: 'Student',
+          approvalStatus: 'Pending',
+          verificationStatus: 'Unverified',
+          reviewedBy: '',
+          adminNote: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
       await refreshUserContext();
-      setProfileMessage('Student profile saved. Eligibility checks now use your verified age & gender.');
+      setProfileMessage(
+        profile
+          ? 'Student profile details updated.'
+          : 'Student profile submitted with status Pending. An administrator must approve your profile before event registration unlocks.',
+      );
     } catch (error) {
       const msg = reportFirestoreActionError(
         error,
@@ -604,7 +608,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         </div>
       )}
 
-      {/* Prompt profile setup if missing */}
+      {/* Prompt profile setup or show pending/rejected verification notice */}
       {!profile && activeTab !== 'profile' && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -612,7 +616,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               Student profile required for automated eligibility verification
             </p>
             <p className="text-xs text-amber-800 mt-0.5">
-              Enter your Roll Number, Date of Birth, Department, and Institution once so iSPORTS can verify event age and gender divisions automatically.
+              Enter your Roll Number, Date of Birth, Department, and Institution once so administrators can verify and approve your athlete profile.
             </p>
           </div>
           <button
@@ -622,6 +626,45 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           >
             Complete Profile Now
           </button>
+        </div>
+      )}
+      {profile && profile.approvalStatus !== 'Approved' && (
+        <div
+          className={`border rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 ${
+            profile.approvalStatus === 'Rejected'
+              ? 'bg-red-50 border-red-200'
+              : 'bg-blue-50 border-blue-200'
+          }`}
+        >
+          <div>
+            <p
+              className={`text-sm font-semibold ${
+                profile.approvalStatus === 'Rejected' ? 'text-red-900' : 'text-blue-900'
+              }`}
+            >
+              {profile.approvalStatus === 'Rejected'
+                ? 'Student profile verification rejected'
+                : 'Student profile pending admin approval'}
+            </p>
+            <p
+              className={`text-xs mt-0.5 ${
+                profile.approvalStatus === 'Rejected' ? 'text-red-800' : 'text-blue-800'
+              }`}
+            >
+              {profile.approvalStatus === 'Rejected'
+                ? profile.adminNote || 'Please update your profile details and contact Meet Administration for re-review.'
+                : 'Your profile is saved (Role: Student · Status: Pending). Event registration unlocks once an administrator verifies and approves your profile.'}
+            </p>
+          </div>
+          <span
+            className={`px-3 py-1 text-xs font-semibold rounded-full whitespace-nowrap shrink-0 ${
+              profile.approvalStatus === 'Rejected'
+                ? 'bg-red-100 text-red-800'
+                : 'bg-blue-100 text-blue-800'
+            }`}
+          >
+            {profile.approvalStatus} · {profile.verificationStatus}
+          </span>
         </div>
       )}
 
@@ -685,12 +728,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         Automated Eligibility Check
                       </p>
                       <div className="flex items-center gap-2">
-                        {check.loggedInOk && check.profileOk ? (
+                        {check.loggedInOk && check.profileApprovedOk ? (
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         ) : (
                           <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
                         )}
-                        <span className="text-slate-700">Verified Student Profile</span>
+                        <span className="text-slate-700">Approved &amp; Verified Student Profile</span>
                       </div>
                       <div className="flex items-center gap-2">
                         {check.deadlineOpenOk ? (

@@ -129,12 +129,10 @@ service cloud.firestore {
     // Validation Blueprints
     // =========================================================================
     function isValidUserProfile(data) {
-      return data.keys().hasAll(['uid', 'email', 'fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'role', 'approvalStatus', 'verificationStatus', 'reviewedBy', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'role', 'approvalStatus', 'verificationStatus', 'reviewedBy', 'adminNote', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
-        && data.uid == request.auth.uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-        && data.email == request.auth.token.email
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
         && data.rollNumber is string && data.rollNumber.size() >= 2 && data.rollNumber.size() <= 32 && data.rollNumber.matches('^[a-zA-Z0-9_\\-/]+$')
         && data.dob is string && data.dob.size() == 10 && data.dob.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -143,6 +141,11 @@ service cloud.firestore {
         && data.institutionName is string && data.institutionName.size() <= 100
         && data.gender is string && data.gender in ['Male', 'Female', 'Other']
         && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.role is string && data.role == 'Student'
+        && data.approvalStatus is string && data.approvalStatus in ['Pending', 'Approved', 'Rejected']
+        && data.verificationStatus is string && data.verificationStatus in ['Unverified', 'Verified']
+        && data.reviewedBy is string && data.reviewedBy.size() <= 128
+        && data.adminNote is string && data.adminNote.size() <= 300
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -453,21 +456,50 @@ service cloud.firestore {
     // =========================================================================
 
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && (
+        isOwner(userId)
+        || isMainAdmin()
+        || isActiveSubAdminAny('canApproveRegistrations')
+      );
+      allow list: if isMainAdmin() || isActiveSubAdminAny('canApproveRegistrations');
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().role == 'Student'
+        && incoming().approvalStatus == 'Pending'
+        && incoming().verificationStatus == 'Unverified'
+        && incoming().reviewedBy == ''
+        && incoming().adminNote == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && isOwner(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
+        && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'updatedAt']);
+        && (
+          (
+            isOwner(userId)
+            && incoming().approvalStatus == existing().approvalStatus
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().reviewedBy == existing().reviewedBy
+            && incoming().adminNote == existing().adminNote
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'updatedAt'])
+          )
+          || (
+            (isMainAdmin() || isActiveSubAdminAny('canApproveRegistrations'))
+            && incoming().reviewedBy == request.auth.uid
+            && (
+              (incoming().approvalStatus == 'Approved' && incoming().verificationStatus == 'Verified')
+              || (incoming().approvalStatus != 'Approved' && incoming().verificationStatus == 'Unverified')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'verificationStatus', 'adminNote', 'reviewedBy', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(userId) && isAdmin();
     }
 
@@ -612,6 +644,9 @@ service cloud.firestore {
         && incoming().reviewedBy == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approvalStatus == 'Approved'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus == 'Verified'
         && exists(/databases/$(database)/documents/events/$(incoming().eventId))
         && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.registrationDeadline > request.time
         && get(/databases/$(database)/documents/events/$(incoming().eventId)).data.status != 'Completed'
@@ -714,7 +749,10 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/matches/$(incoming().matchId)).data.eventId == incoming().eventId
         && incoming().status in ['Draft', 'Submitted']
         && incoming().correctionCount == 0
-        && (incoming().status == 'Draft' ? incoming().submittedAt == null : incoming().submittedAt == request.time)
+        && (
+          (incoming().status == 'Draft' && incoming().submittedAt == null)
+          || (incoming().status != 'Draft' && incoming().submittedAt == request.time)
+        )
         && incoming().lockedAt == null
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
