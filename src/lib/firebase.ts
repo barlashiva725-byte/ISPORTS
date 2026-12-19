@@ -43,7 +43,7 @@ function createResilientFirestore(): Firestore {
     const settings: FirestoreSettings & {useFetchStreams?: boolean} = {
       experimentalAutoDetectLongPolling: true,
       experimentalLongPollingOptions: {
-        timeoutSeconds: 15,
+        timeoutSeconds: 5,
       },
       useFetchStreams: false,
       localCache: memoryLocalCache(),
@@ -169,6 +169,79 @@ export async function withFirestoreRetry<T>(
     }
     await new Promise((resolve) => setTimeout(resolve, delayMs));
     return operation();
+  }
+}
+
+let preferRestReads = false;
+
+export function resetRestReadPreference(): void {
+  preferRestReads = false;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    preferRestReads = false;
+    void enableNetwork(db).catch(() => {});
+  });
+}
+
+class ReadTimeoutSentinelError extends Error {
+  constructor() {
+    super('firestore-sdk-read-timeout');
+    this.name = 'ReadTimeoutSentinelError';
+  }
+}
+
+/**
+ * Races a Firestore SDK read against a short timeout so the UI never hangs for
+ * 10–20s when WebChannel/Listen streams stall behind proxies or sandboxed iframes.
+ * Non-network errors (such as permission-denied) are rethrown immediately.
+ */
+export async function executeReadWithRestFallback<T>(
+  sdkLoader: () => Promise<T>,
+  restLoader: () => Promise<T>,
+  timeoutMs: number = 4500,
+): Promise<T> {
+  if (preferRestReads) {
+    try {
+      return await restLoader();
+    } catch {
+      // If REST suddenly fails, allow SDK to try again on next call.
+      preferRestReads = false;
+      return await withFirestoreRetry(sdkLoader);
+    }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race<T>([
+      sdkLoader(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ReadTimeoutSentinelError()), timeoutMs);
+      }),
+    ]);
+    return result;
+  } catch (err) {
+    const shouldFallback =
+      err instanceof ReadTimeoutSentinelError || isOfflineOrUnavailableError(err);
+    if (!shouldFallback) {
+      throw err;
+    }
+    try {
+      const restResult = await restLoader();
+      preferRestReads = true;
+      return restResult;
+    } catch (restErr) {
+      if (err instanceof ReadTimeoutSentinelError) {
+        // Give the SDK one last chance before surfacing the REST error.
+        throw restErr;
+      }
+      throw restErr;
+    }
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -331,30 +404,37 @@ async function testConnection() {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return;
   }
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await Promise.race([
+      getDocFromServer(doc(db, 'test', 'connection')),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ReadTimeoutSentinelError()), 5000);
+      }),
+    ]);
   } catch (error) {
-    if (error instanceof Error && isOfflineOrUnavailableError(error)) {
+    const offlineOrSlow =
+      error instanceof ReadTimeoutSentinelError ||
+      (error instanceof Error && isOfflineOrUnavailableError(error));
+    if (offlineOrSlow) {
+      // Verify whether HTTPS REST is reachable quickly before flagging config offline.
       try {
-        await enableNetwork(db);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        await getDocFromServer(doc(db, 'test', 'connection'));
-        return;
-      } catch {
-        // Verify whether HTTPS REST is reachable before flagging configuration offline
-        try {
-          const resp = await fetch(
-            `${firestoreRestBase()}/test/connection?key=${encodeURIComponent(firebaseWebApiKey)}`,
-            {method: 'GET', signal: AbortSignal.timeout(5000)},
-          );
-          if (resp.ok || resp.status === 404) {
-            return;
-          }
-        } catch {
-          // Both WebChannel and HTTPS REST unreachable
+        const resp = await fetch(
+          `${firestoreRestBase()}/test/connection?key=${encodeURIComponent(firebaseWebApiKey)}`,
+          {method: 'GET', signal: AbortSignal.timeout(5000)},
+        );
+        if (resp.ok || resp.status === 404) {
+          preferRestReads = true;
+          return;
         }
-        console.error('Please check your Firebase configuration. Firestore client is offline.');
+      } catch {
+        // Both WebChannel and HTTPS REST unreachable
       }
+      console.error('Please check your Firebase configuration. Firestore client is offline.');
+    }
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
     }
   }
 }

@@ -89,18 +89,66 @@ jobs:
           set -euo pipefail
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
-            echo "Loaded google-services.json from GitHub Secret."
+            if ! printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json 2>/dev/null; then
+              echo "::error::GOOGLE_SERVICES_JSON_B64 could not be base64-decoded."
+              exit 1
+            fi
+            python3 - <<'PY'
+          import json, sys
+          try:
+              data = json.load(open('android/app/google-services.json', encoding='utf-8'))
+          except Exception as e:
+              print(f'::error::android/app/google-services.json is not valid JSON: {e}')
+              sys.exit(1)
+          pkgs = [
+              c.get('client_info', {}).get('android_client_info', {}).get('package_name', '')
+              for c in data.get('client', [])
+          ]
+          if 'com.indian.isports' not in pkgs:
+              print(f'::error::google-services.json package_name mismatch. Found {pkgs}; register com.indian.isports in Firebase Console and update GOOGLE_SERVICES_JSON_B64.')
+              sys.exit(1)
+          print('Validated google-services.json contains package com.indian.isports.')
+          PY
           else
             echo "Note: GOOGLE_SERVICES_JSON_B64 secret not set; building APK without google-services.json."
           fi
+
+      - name: Verify clean package layout before build
+        run: |
+          set -euo pipefail
+          if [ -d "android/app/src/main/java/in" ]; then
+            echo "::error::Stale reserved-keyword folder android/app/src/main/java/in still exists in repository. Remove it so only com/indian/isports is compiled."
+            find android/app/src/main/java/in -type f | sort
+            exit 1
+          fi
+          if grep -rnE '^\s*(package|import)\s+in\.indian\.isports' android/app/src/main/java/; then
+            echo "::error::Found stale in.indian.isports Kotlin package/import reference."
+            exit 1
+          fi
+          echo "Package layout verified: com/indian/isports only."
 
       - name: Build Debug APK with Gradle
         working-directory: android
         run: |
           set -euo pipefail
-          gradle clean --no-daemon
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle clean --no-daemon 2>&1 | tee /tmp/gradle-clean.log
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-debug.log
+
+      - name: Report first Gradle failure cause
+        if: failure()
+        run: |
+          {
+            echo "### Gradle Build Failure Summary"
+            echo '```text'
+            if [ -s /tmp/gradle-debug.log ]; then
+              grep -nE '^(e: |> Task .* FAILED|FAILURE:|Caused by:|.*No matching client found|.*Unresolved reference|.*Syntax error)' /tmp/gradle-debug.log | head -n 40 || tail -n 60 /tmp/gradle-debug.log
+            elif [ -s /tmp/gradle-clean.log ]; then
+              tail -n 60 /tmp/gradle-clean.log
+            else
+              echo "No Gradle log captured."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify APK output
         run: |

@@ -2,11 +2,10 @@ import {useCallback, useEffect, useState} from 'react';
 import {collection, getDocs, limit, orderBy, query} from 'firebase/firestore';
 import {
   db,
-  isOfflineOrUnavailableError,
+  executeReadWithRestFallback,
   OperationType,
   queryFirestoreCollectionRest,
   reportFirestoreActionError,
-  withFirestoreRetry,
   type RestCollectionQueryOptions,
 } from './firebase';
 import type {
@@ -55,25 +54,11 @@ export function useMeetData(): MeetDataState {
       restOptions?: RestCollectionQueryOptions,
     ): Promise<T[] | null> => {
       try {
-        return await withFirestoreRetry(loader);
+        return await executeReadWithRestFallback(
+          loader,
+          () => queryFirestoreCollectionRest<T>(path, restOptions),
+        );
       } catch (err) {
-        if (isOfflineOrUnavailableError(err)) {
-          try {
-            return await queryFirestoreCollectionRest<T>(path, restOptions);
-          } catch (restErr) {
-            const msg = reportFirestoreActionError(
-              restErr,
-              OperationType.LIST,
-              path,
-              `Unable to load ${path}.`,
-            );
-            failedPaths.push(path);
-            if (!firstFriendlyError) {
-              firstFriendlyError = msg;
-            }
-            return null;
-          }
-        }
         const msg = reportFirestoreActionError(
           err,
           OperationType.LIST,

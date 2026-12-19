@@ -30,14 +30,13 @@ import {
   auth,
   BOOTSTRAP_ADMIN_EMAIL,
   db,
+  executeReadWithRestFallback,
   fetchFirestoreDocRest,
   googleProvider,
-  isOfflineOrUnavailableError,
   OperationType,
   queryFirestoreCollectionRest,
   reportFirestoreActionError,
   setWorkspaceAccessToken,
-  withFirestoreRetry,
   workspaceGoogleProvider,
 } from '../lib/firebase';
 import {getTrustedNowMs, syncServerTime} from '../lib/serverTime';
@@ -205,26 +204,17 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
 
     // 1. Student / User Profile
     try {
-      const profileSnap = await withFirestoreRetry(() =>
-        getDoc(doc(db, 'users', currentUser.uid)),
+      const resolvedProfile = await executeReadWithRestFallback<UserProfile | null>(
+        async () => {
+          const profileSnap = await getDoc(doc(db, 'users', currentUser.uid));
+          return profileSnap.exists() ? (profileSnap.data() as UserProfile) : null;
+        },
+        () => fetchFirestoreDocRest<UserProfile>(`users/${currentUser.uid}`, idToken),
       );
-      setProfile(profileSnap.exists() ? (profileSnap.data() as UserProfile) : null);
+      setProfile(resolvedProfile);
     } catch (error) {
-      if (isOfflineOrUnavailableError(error)) {
-        try {
-          const restProfile = await fetchFirestoreDocRest<UserProfile>(
-            `users/${currentUser.uid}`,
-            idToken,
-          );
-          setProfile(restProfile);
-        } catch (restErr) {
-          reportFirestoreActionError(restErr, OperationType.GET, `users/${currentUser.uid}`);
-          setProfile(null);
-        }
-      } else {
-        reportFirestoreActionError(error, OperationType.GET, `users/${currentUser.uid}`);
-        setProfile(null);
-      }
+      reportFirestoreActionError(error, OperationType.GET, `users/${currentUser.uid}`);
+      setProfile(null);
     }
 
     // 2. Main Admin check (Bootstrap email or /admins/{uid})
@@ -235,26 +225,23 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
       setIsMainAdmin(true);
     } else {
       try {
-        const adminSnap = await withFirestoreRetry(() =>
-          getDoc(doc(db, 'admins', currentUser.uid)),
-        );
-        setIsMainAdmin(adminSnap.exists());
-      } catch (error) {
-        if (isOfflineOrUnavailableError(error)) {
-          try {
+        const isListedAdmin = await executeReadWithRestFallback<boolean>(
+          async () => {
+            const adminSnap = await getDoc(doc(db, 'admins', currentUser.uid));
+            return adminSnap.exists();
+          },
+          async () => {
             const restAdmin = await fetchFirestoreDocRest<Record<string, unknown>>(
               `admins/${currentUser.uid}`,
               idToken,
             );
-            setIsMainAdmin(Boolean(restAdmin));
-          } catch (restErr) {
-            reportFirestoreActionError(restErr, OperationType.GET, `admins/${currentUser.uid}`);
-            setIsMainAdmin(false);
-          }
-        } else {
-          reportFirestoreActionError(error, OperationType.GET, `admins/${currentUser.uid}`);
-          setIsMainAdmin(false);
-        }
+            return Boolean(restAdmin);
+          },
+        );
+        setIsMainAdmin(isListedAdmin);
+      } catch (error) {
+        reportFirestoreActionError(error, OperationType.GET, `admins/${currentUser.uid}`);
+        setIsMainAdmin(false);
       }
     }
 
@@ -264,45 +251,45 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     // 3. Sub-Admin assignment & binding
     if (exactEmail && currentUser.emailVerified) {
       try {
-        let subAccounts: SubAdminAccount[];
-        try {
-          let subSnap = await withFirestoreRetry(() =>
-            getDocs(
+        const subAccounts = await executeReadWithRestFallback<SubAdminAccount[]>(
+          async () => {
+            let subSnap = await getDocs(
               query(
                 collection(db, 'sub_admin_accounts'),
                 where('assignedEmail', '==', exactEmail),
                 limit(10),
               ),
-            ),
-          );
-          if (subSnap.empty && lowerEmail !== exactEmail) {
-            subSnap = await getDocs(
-              query(
-                collection(db, 'sub_admin_accounts'),
-                where('assignedEmail', '==', lowerEmail),
-                limit(10),
-              ),
             );
-          }
-          subAccounts = subSnap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<SubAdminAccount, 'id'>),
-          }));
-        } catch (sdkErr) {
-          if (!isOfflineOrUnavailableError(sdkErr)) throw sdkErr;
-          subAccounts = await queryFirestoreCollectionRest<SubAdminAccount>('sub_admin_accounts', {
-            equalFilter: {field: 'assignedEmail', value: exactEmail},
-            limitCount: 10,
-            idToken,
-          });
-          if (subAccounts.length === 0 && lowerEmail !== exactEmail) {
-            subAccounts = await queryFirestoreCollectionRest<SubAdminAccount>('sub_admin_accounts', {
-              equalFilter: {field: 'assignedEmail', value: lowerEmail},
+            if (subSnap.empty && lowerEmail !== exactEmail) {
+              subSnap = await getDocs(
+                query(
+                  collection(db, 'sub_admin_accounts'),
+                  where('assignedEmail', '==', lowerEmail),
+                  limit(10),
+                ),
+              );
+            }
+            return subSnap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<SubAdminAccount, 'id'>),
+            }));
+          },
+          async () => {
+            let list = await queryFirestoreCollectionRest<SubAdminAccount>('sub_admin_accounts', {
+              equalFilter: {field: 'assignedEmail', value: exactEmail},
               limitCount: 10,
               idToken,
             });
-          }
-        }
+            if (list.length === 0 && lowerEmail !== exactEmail) {
+              list = await queryFirestoreCollectionRest<SubAdminAccount>('sub_admin_accounts', {
+                equalFilter: {field: 'assignedEmail', value: lowerEmail},
+                limitCount: 10,
+                idToken,
+              });
+            }
+            return list;
+          },
+        );
         const activeSub = subAccounts.find((a) => a.isActive) ?? null;
         setSubAdminAccount(activeSub ?? subAccounts[0] ?? null);
 
@@ -334,45 +321,45 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     // 4. In-Charge assignment & binding
     if (exactEmail && currentUser.emailVerified) {
       try {
-        let accounts: InChargeAccount[];
-        try {
-          let snap = await withFirestoreRetry(() =>
-            getDocs(
+        const accounts = await executeReadWithRestFallback<InChargeAccount[]>(
+          async () => {
+            let snap = await getDocs(
               query(
                 collection(db, 'incharge_accounts'),
                 where('assignedEmail', '==', exactEmail),
                 limit(10),
               ),
-            ),
-          );
-          if (snap.empty && lowerEmail !== exactEmail) {
-            snap = await getDocs(
-              query(
-                collection(db, 'incharge_accounts'),
-                where('assignedEmail', '==', lowerEmail),
-                limit(10),
-              ),
             );
-          }
-          accounts = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<InChargeAccount, 'id'>),
-          }));
-        } catch (sdkErr) {
-          if (!isOfflineOrUnavailableError(sdkErr)) throw sdkErr;
-          accounts = await queryFirestoreCollectionRest<InChargeAccount>('incharge_accounts', {
-            equalFilter: {field: 'assignedEmail', value: exactEmail},
-            limitCount: 10,
-            idToken,
-          });
-          if (accounts.length === 0 && lowerEmail !== exactEmail) {
-            accounts = await queryFirestoreCollectionRest<InChargeAccount>('incharge_accounts', {
-              equalFilter: {field: 'assignedEmail', value: lowerEmail},
+            if (snap.empty && lowerEmail !== exactEmail) {
+              snap = await getDocs(
+                query(
+                  collection(db, 'incharge_accounts'),
+                  where('assignedEmail', '==', lowerEmail),
+                  limit(10),
+                ),
+              );
+            }
+            return snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<InChargeAccount, 'id'>),
+            }));
+          },
+          async () => {
+            let list = await queryFirestoreCollectionRest<InChargeAccount>('incharge_accounts', {
+              equalFilter: {field: 'assignedEmail', value: exactEmail},
               limitCount: 10,
               idToken,
             });
-          }
-        }
+            if (list.length === 0 && lowerEmail !== exactEmail) {
+              list = await queryFirestoreCollectionRest<InChargeAccount>('incharge_accounts', {
+                equalFilter: {field: 'assignedEmail', value: lowerEmail},
+                limitCount: 10,
+                idToken,
+              });
+            }
+            return list;
+          },
+        );
 
         const activeAcct = accounts.find(
           (a) => a.isActive && a.expiresAt.toMillis() > trustedNow,
