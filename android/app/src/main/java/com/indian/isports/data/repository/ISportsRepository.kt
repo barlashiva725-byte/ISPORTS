@@ -675,8 +675,9 @@ class ISportsRepository {
         for (match in matches) {
             val score = scoreMap[match.id] ?: continue
             if (score.status == "Draft") continue
-            val a = match.participantAName.ifBlank { continue }
-            val b = match.participantBName.ifBlank { continue }
+            val a = match.participantAName
+            val b = match.participantBName
+            if (a.isBlank() || b.isBlank()) continue
             val rowA = entry(a)
             val rowB = entry(b)
             rowA[0] += 1
