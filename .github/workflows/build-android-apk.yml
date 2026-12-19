@@ -118,13 +118,6 @@ jobs:
           cp "$APK_SRC" iSPORTS-app.apk
           ls -lh iSPORTS-app.apk
 
-      - name: Upload APK workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: iSPORTS-android-apk
-          path: iSPORTS-app.apk
-          retention-days: 90
-
       - name: Publish downloadable APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}

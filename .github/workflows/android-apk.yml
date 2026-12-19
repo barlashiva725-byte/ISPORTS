@@ -7,12 +7,6 @@ on:
       - 'android/**'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: 'Also publish debug APK to GitHub Releases (latest-apk)'
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -167,28 +161,64 @@ jobs:
             echo "$BADGING" | grep -q "versionCode='1'"
           fi
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: iSPORTS-android-debug-apk
-          path: iSPORTS-v1.0.0-debug.apk
-          retention-days: 90
-
-      - name: Optionally publish debug APK to GitHub Releases
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release == true }}
+      - name: Publish direct APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v1.0.0-debug >/dev/null 2>&1; then
-            gh release upload v1.0.0-debug iSPORTS-v1.0.0-debug.apk --clobber
-          else
-            gh release create v1.0.0-debug iSPORTS-v1.0.0-debug.apk \
-              --target "${{ github.sha }}" \
-              --title "iSPORTS Android v1.0.0 (Debug Test Build)" \
-              --notes "Initial native Kotlin + Jetpack Compose test APK built via assembleDebug." \
-              --prerelease
+          RELEASE_TAG="v1.0.0-debug"
+          APK_FILE="iSPORTS-v1.0.0-debug.apk"
+          RELEASE_TITLE="iSPORTS v1.0.0 – Android Debug APK"
+          RELEASE_NOTES="Direct installable native Android APK (**iSPORTS-v1.0.0-debug.apk** — Kotlin + Jetpack Compose, no ZIP extraction required). Tap the APK file below to download and install on Android."
+          LATEST_FLAG="--latest"
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            LATEST_FLAG="--latest=false"
           fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            if [ -n "$EXISTING_ASSETS" ]; then
+              while IFS= read -r asset; do
+                if [ -n "$asset" ] && [ "$asset" != "$APK_FILE" ]; then
+                  case "$asset" in
+                    *.zip|*.apk)
+                      echo "Removing stale release asset from $RELEASE_TAG: $asset"
+                      gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+                      ;;
+                  esac
+                fi
+              done <<< "$EXISTING_ASSETS"
+            fi
+            gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --target "${{ github.sha }}" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --prerelease=false \
+              "$LATEST_FLAG"
+          else
+            gh release create "$RELEASE_TAG" "$APK_FILE" \
+              --target "${{ github.sha }}" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --prerelease=false \
+              "$LATEST_FLAG"
+          fi
+          UPLOADED_ASSETS="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+          echo "Release $RELEASE_TAG assets:"
+          echo "$UPLOADED_ASSETS"
+          echo "$UPLOADED_ASSETS" | grep -Fxq "$APK_FILE"
+          if echo "$UPLOADED_ASSETS" | grep -iqE '\.zip$'; then
+            echo "::error::Unexpected ZIP asset still present on release $RELEASE_TAG."
+            exit 1
+          fi
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${APK_FILE}"
+          LATEST_URL="https://github.com/${{ github.repository }}/releases/latest"
+          echo "Direct APK download: $DIRECT_URL"
+          {
+            echo "### Direct APK Download (No ZIP)"
+            echo "- Direct APK: [$APK_FILE]($DIRECT_URL)"
+            echo "- Latest release: [$LATEST_URL]($LATEST_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build-signed-release:
     name: Build Signed Release APK (when signing secrets are set)
@@ -286,13 +316,34 @@ jobs:
           ls -lh iSPORTS-v1.0.0-release.apk
           sha256sum iSPORTS-v1.0.0-release.apk
 
-      - name: Upload signed release APK artifact
+      - name: Publish signed release APK to GitHub Releases
         if: steps.check_secrets.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: iSPORTS-android-release-apk
-          path: iSPORTS-v1.0.0-release.apk
-          retention-days: 90
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="v1.0.0"
+          APK_FILE="iSPORTS-v1.0.0-release.apk"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --target "${{ github.sha }}" \
+              --title "iSPORTS Android v1.0.0" \
+              --notes "Signed release APK (**iSPORTS-v1.0.0-release.apk** — direct download, no ZIP)." \
+              --latest
+          else
+            gh release create "$RELEASE_TAG" "$APK_FILE" \
+              --target "${{ github.sha }}" \
+              --title "iSPORTS Android v1.0.0" \
+              --notes "Signed release APK (**iSPORTS-v1.0.0-release.apk** — direct download, no ZIP)." \
+              --latest
+          fi
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${APK_FILE}"
+          echo "Direct release APK download: $DIRECT_URL"
+          {
+            echo "### Direct Signed Release APK Download (No ZIP)"
+            echo "- [$APK_FILE]($DIRECT_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up temporary keystore
         if: always()
