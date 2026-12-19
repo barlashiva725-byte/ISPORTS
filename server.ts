@@ -363,6 +363,205 @@ async function startServer() {
   });
 
   // =========================================================================
+  // Same-Origin Read-Only Firestore Fallback Proxy
+  // Used ONLY when a browser cannot reach firestore.googleapis.com directly
+  // (e.g., proxied preview iframes, mobile carrier drops, or browser shields).
+  // Forwards the caller's Firebase ID token verbatim so Firestore Security
+  // Rules are enforced identically on every request (no Admin SDK bypass).
+  // =========================================================================
+  const PROXY_PUBLIC_QUERY_COLLECTIONS = new Set([
+    'sports',
+    'events',
+    'matches',
+    'scores',
+    'brackets',
+    'institutions',
+    'app_settings',
+  ]);
+  const PROXY_AUTH_QUERY_COLLECTIONS = new Set([
+    'sub_admin_accounts',
+    'incharge_accounts',
+  ]);
+  const PROXY_AUTH_DOC_COLLECTIONS = new Set([
+    'users',
+    'admins',
+    'sub_admin_bindings',
+    'incharge_bindings',
+    'sub_admin_accounts',
+    'incharge_accounts',
+  ]);
+  const SAFE_FIELD_RE = /^[a-zA-Z0-9_]{1,64}$/;
+  const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_\-]{1,128}$/;
+
+  function firestoreRestDocsBase(): {base: string; apiKey: string} | null {
+    const {apiKey, projectId, databaseId} = readFirebaseConfig();
+    if (!projectId || !databaseId || !apiKey) {
+      return null;
+    }
+    return {
+      base: `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents`,
+      apiKey,
+    };
+  }
+
+  function extractBearerHeader(req: Request): Record<string, string> {
+    const header = req.headers.authorization;
+    if (typeof header === 'string' && header.startsWith('Bearer ') && header.length > 10 && header.length < 4096) {
+      return {Authorization: header};
+    }
+    return {};
+  }
+
+  app.get('/api/firestore-read/health', async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = firestoreRestDocsBase();
+    if (!cfg) {
+      res.status(503).json({ok: false, error: 'Firebase configuration missing.'});
+      return;
+    }
+    try {
+      const resp = await fetch(
+        `${cfg.base}/test/connection?key=${encodeURIComponent(cfg.apiKey)}`,
+        {method: 'GET', signal: AbortSignal.timeout(8000)},
+      );
+      if (resp.ok || resp.status === 404) {
+        res.json({ok: true});
+        return;
+      }
+      res.status(502).json({ok: false, status: resp.status});
+    } catch {
+      res.status(502).json({ok: false, error: 'Firestore backend unreachable from server.'});
+    }
+  });
+
+  app.get('/api/firestore-read/doc/:collection/:docId', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const collectionId = typeof req.params.collection === 'string' ? req.params.collection : '';
+    const docId = typeof req.params.docId === 'string' ? req.params.docId : '';
+    if (!PROXY_AUTH_DOC_COLLECTIONS.has(collectionId) || !SAFE_DOC_ID_RE.test(docId)) {
+      res.status(400).json({error: 'Invalid collection or document identifier.'});
+      return;
+    }
+    const authHeaders = extractBearerHeader(req);
+    if (!authHeaders.Authorization) {
+      res.status(401).json({error: 'Authentication token required.'});
+      return;
+    }
+    const cfg = firestoreRestDocsBase();
+    if (!cfg) {
+      res.status(503).json({error: 'Firebase configuration missing.'});
+      return;
+    }
+    try {
+      const resp = await fetch(
+        `${cfg.base}/${encodeURIComponent(collectionId)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: 'GET',
+          headers: authHeaders,
+          signal: AbortSignal.timeout(12000),
+        },
+      );
+      const bodyText = await resp.text();
+      res.status(resp.status).type('application/json').send(bodyText);
+    } catch {
+      res.status(502).json({error: 'Upstream Firestore read failed.'});
+    }
+  });
+
+  app.post('/api/firestore-read/query', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body as {
+      collectionId?: unknown;
+      orderByField?: unknown;
+      orderByDirection?: unknown;
+      limitCount?: unknown;
+      equalFilter?: {field?: unknown; value?: unknown};
+    };
+    const collectionId = typeof body?.collectionId === 'string' ? body.collectionId : '';
+    const isPublic = PROXY_PUBLIC_QUERY_COLLECTIONS.has(collectionId);
+    const isAuthOnly = PROXY_AUTH_QUERY_COLLECTIONS.has(collectionId);
+    if (!isPublic && !isAuthOnly) {
+      res.status(400).json({error: 'Collection is not permitted via read proxy.'});
+      return;
+    }
+
+    const authHeaders = extractBearerHeader(req);
+    if (isAuthOnly && !authHeaders.Authorization) {
+      res.status(401).json({error: 'Authentication token required.'});
+      return;
+    }
+
+    const structuredQuery: Record<string, unknown> = {
+      from: [{collectionId}],
+    };
+    if (body.equalFilter !== undefined) {
+      const ef = body.equalFilter;
+      if (
+        !ef ||
+        typeof ef !== 'object' ||
+        typeof ef.field !== 'string' ||
+        !SAFE_FIELD_RE.test(ef.field) ||
+        typeof ef.value !== 'string' ||
+        ef.value.length > 160
+      ) {
+        res.status(400).json({error: 'Invalid filter parameter.'});
+        return;
+      }
+      structuredQuery.where = {
+        fieldFilter: {
+          field: {fieldPath: ef.field},
+          op: 'EQUAL',
+          value: {stringValue: ef.value},
+        },
+      };
+    }
+    if (body.orderByField !== undefined) {
+      if (typeof body.orderByField !== 'string' || !SAFE_FIELD_RE.test(body.orderByField)) {
+        res.status(400).json({error: 'Invalid orderBy field.'});
+        return;
+      }
+      const dir = body.orderByDirection === 'DESCENDING' ? 'DESCENDING' : 'ASCENDING';
+      structuredQuery.orderBy = [
+        {
+          field: {fieldPath: body.orderByField},
+          direction: dir,
+        },
+      ];
+    }
+    if (body.limitCount !== undefined) {
+      const lim = Number(body.limitCount);
+      if (!Number.isInteger(lim) || lim < 1 || lim > 200) {
+        res.status(400).json({error: 'Invalid limit value.'});
+        return;
+      }
+      structuredQuery.limit = lim;
+    } else {
+      structuredQuery.limit = 150;
+    }
+
+    const cfg = firestoreRestDocsBase();
+    if (!cfg) {
+      res.status(503).json({error: 'Firebase configuration missing.'});
+      return;
+    }
+    try {
+      const resp = await fetch(`${cfg.base}:runQuery?key=${encodeURIComponent(cfg.apiKey)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
+        body: JSON.stringify({structuredQuery}),
+        signal: AbortSignal.timeout(12000),
+      });
+      const bodyText = await resp.text();
+      res.status(resp.status).type('application/json').send(bodyText);
+    } catch {
+      res.status(502).json({error: 'Upstream Firestore query failed.'});
+    }
+  });
+
+  // =========================================================================
   // GitHub OAuth 2.0 & Private Repository Push Routes
   // =========================================================================
   app.get('/api/auth/status', (req: Request, res: Response) => {

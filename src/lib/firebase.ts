@@ -78,7 +78,7 @@ function createResilientFirestore(): Firestore {
     const settings: FirestoreSettings & {useFetchStreams?: boolean} = {
       experimentalAutoDetectLongPolling: true,
       experimentalLongPollingOptions: {
-        timeoutSeconds: 5,
+        timeoutSeconds: 25,
       },
       useFetchStreams: false,
       localCache: memoryLocalCache(),
@@ -184,6 +184,27 @@ export function isOfflineOrUnavailableError(error: unknown): boolean {
   );
 }
 
+export function isNetworkOrTimeoutError(error: unknown): boolean {
+  const raw = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  return (
+    isOfflineOrUnavailableError(error) ||
+    raw.includes('failed to fetch') ||
+    raw.includes('networkerror') ||
+    raw.includes('load failed') ||
+    raw.includes('signal timed out') ||
+    raw.includes('timed out') ||
+    raw.includes('timeout') ||
+    raw.includes('aborted')
+  );
+}
+
+export function canUseSameOriginReadProxy(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  // Static GitHub Pages deployments have no Express /api backend.
+  return !host.endsWith('.github.io');
+}
+
 export async function withFirestoreRetry<T>(
   operation: () => Promise<T>,
   delayMs: number = 900,
@@ -207,15 +228,16 @@ export async function withFirestoreRetry<T>(
   }
 }
 
-let preferRestReads = false;
+type ReadTransportMode = 'sdk' | 'rest' | 'proxy';
+let readTransportMode: ReadTransportMode = 'sdk';
 
 export function resetRestReadPreference(): void {
-  preferRestReads = false;
+  readTransportMode = 'sdk';
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
-    preferRestReads = false;
+    readTransportMode = 'sdk';
     void enableNetwork(db).catch(() => {});
   });
 }
@@ -228,21 +250,24 @@ class ReadTimeoutSentinelError extends Error {
 }
 
 /**
- * Races a Firestore SDK read against a short timeout so the UI never hangs for
- * 10–20s when WebChannel/Listen streams stall behind proxies or sandboxed iframes.
+ * Races a Firestore SDK read against a balanced timeout so the UI never hangs
+ * when WebChannel/Listen streams stall behind proxies or sandboxed iframes.
+ * Automatically cascades SDK -> direct HTTPS REST -> same-origin /api proxy.
  * Non-network errors (such as permission-denied) are rethrown immediately.
  */
 export async function executeReadWithRestFallback<T>(
   sdkLoader: () => Promise<T>,
   restLoader: () => Promise<T>,
-  timeoutMs: number = 4500,
+  timeoutMs: number = 7500,
 ): Promise<T> {
-  if (preferRestReads) {
+  if (readTransportMode !== 'sdk') {
     try {
       return await restLoader();
-    } catch {
-      // If REST suddenly fails, allow SDK to try again on next call.
-      preferRestReads = false;
+    } catch (restErr) {
+      if (!isNetworkOrTimeoutError(restErr)) {
+        throw restErr;
+      }
+      readTransportMode = 'sdk';
       return await withFirestoreRetry(sdkLoader);
     }
   }
@@ -258,21 +283,15 @@ export async function executeReadWithRestFallback<T>(
     return result;
   } catch (err) {
     const shouldFallback =
-      err instanceof ReadTimeoutSentinelError || isOfflineOrUnavailableError(err);
+      err instanceof ReadTimeoutSentinelError || isNetworkOrTimeoutError(err);
     if (!shouldFallback) {
       throw err;
     }
-    try {
-      const restResult = await restLoader();
-      preferRestReads = true;
-      return restResult;
-    } catch (restErr) {
-      if (err instanceof ReadTimeoutSentinelError) {
-        // Give the SDK one last chance before surfacing the REST error.
-        throw restErr;
-      }
-      throw restErr;
+    const restResult = await restLoader();
+    if (readTransportMode === 'sdk') {
+      readTransportMode = 'rest';
     }
+    return restResult;
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -340,35 +359,79 @@ async function getOptionalAuthHeader(explicitToken?: string | null): Promise<Rec
 }
 
 /**
- * Authenticated HTTPS REST read fallback used ONLY when Firestore's WebChannel
- * stream reports `offline`/`unavailable` (for example behind strict proxies or
- * sandboxed iframes). Enforces the exact same Firestore Security Rules via the
- * caller's Firebase ID token.
+ * Authenticated HTTPS REST read fallback used when Firestore's WebChannel
+ * stream stalls or fails (for example behind strict proxies or sandboxed
+ * iframes). If direct browser calls to firestore.googleapis.com also fail
+ * with network/timeout errors on the Express-hosted app, transparently falls
+ * back to the same-origin `/api/firestore-read/*` route. All paths enforce
+ * the exact same Firestore Security Rules via the caller's Firebase ID token.
  */
 export async function fetchFirestoreDocRest<T>(
   documentPath: string,
   idToken?: string | null,
 ): Promise<T | null> {
-  const cleanPath = documentPath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
+  const segments = documentPath.split('/').filter(Boolean);
+  const cleanPath = segments.map((segment) => encodeURIComponent(segment)).join('/');
   const headers = await getOptionalAuthHeader(idToken);
-  const url = `${firestoreRestBase()}/${cleanPath}?key=${encodeURIComponent(firebaseWebApiKey)}`;
-  const resp = await fetch(url, {
-    method: 'GET',
-    headers,
-    signal: AbortSignal.timeout(8000),
-  });
-  if (resp.status === 404) {
-    return null;
+
+  const tryProxy = async (): Promise<T | null> => {
+    if (segments.length !== 2) {
+      throw new Error(`Invalid document path for proxy: ${documentPath}`);
+    }
+    const resp = await fetch(
+      `/api/firestore-read/doc/${encodeURIComponent(segments[0])}/${encodeURIComponent(segments[1])}`,
+      {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(12000),
+      },
+    );
+    if (resp.status === 404) {
+      return null;
+    }
+    if (!resp.ok) {
+      const bodyText = await resp.text().catch(() => '');
+      throw new Error(`Firestore proxy GET ${documentPath} failed (${resp.status}): ${bodyText}`);
+    }
+    const docJson = (await resp.json()) as FirestoreRestDocument;
+    return decodeFirestoreFields(docJson.fields) as T;
+  };
+
+  if (readTransportMode === 'proxy' && canUseSameOriginReadProxy()) {
+    try {
+      return await tryProxy();
+    } catch (proxyErr) {
+      if (!isNetworkOrTimeoutError(proxyErr)) {
+        throw proxyErr;
+      }
+      // Fall through and retry direct HTTPS once.
+    }
   }
-  if (!resp.ok) {
-    const bodyText = await resp.text().catch(() => '');
-    throw new Error(`Firestore REST GET ${documentPath} failed (${resp.status}): ${bodyText}`);
+
+  try {
+    const url = `${firestoreRestBase()}/${cleanPath}?key=${encodeURIComponent(firebaseWebApiKey)}`;
+    const resp = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (resp.status === 404) {
+      return null;
+    }
+    if (!resp.ok) {
+      const bodyText = await resp.text().catch(() => '');
+      throw new Error(`Firestore REST GET ${documentPath} failed (${resp.status}): ${bodyText}`);
+    }
+    const docJson = (await resp.json()) as FirestoreRestDocument;
+    return decodeFirestoreFields(docJson.fields) as T;
+  } catch (directErr) {
+    if (canUseSameOriginReadProxy() && isNetworkOrTimeoutError(directErr) && segments.length === 2) {
+      const proxied = await tryProxy();
+      readTransportMode = 'proxy';
+      return proxied;
+    }
+    throw directErr;
   }
-  const docJson = (await resp.json()) as FirestoreRestDocument;
-  return decodeFirestoreFields(docJson.fields) as T;
 }
 
 export interface RestCollectionQueryOptions {
@@ -377,6 +440,21 @@ export interface RestCollectionQueryOptions {
   limitCount?: number;
   equalFilter?: {field: string; value: string};
   idToken?: string | null;
+}
+
+function decodeRestQueryRows<T extends {id: string}>(
+  rows: Array<{document?: FirestoreRestDocument}>,
+): T[] {
+  return rows
+    .filter((row): row is {document: FirestoreRestDocument} => Boolean(row.document))
+    .map((row) => {
+      const fullName = row.document.name ?? '';
+      const id = fullName.split('/').pop() ?? '';
+      return {
+        id,
+        ...decodeFirestoreFields(row.document.fields),
+      } as T;
+    });
 }
 
 export async function queryFirestoreCollectionRest<T extends {id: string}>(
@@ -408,31 +486,67 @@ export async function queryFirestoreCollectionRest<T extends {id: string}>(
   }
 
   const authHeaders = await getOptionalAuthHeader(options.idToken);
-  const url = `${firestoreRestBase()}:runQuery?key=${encodeURIComponent(firebaseWebApiKey)}`;
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders,
-    },
-    body: JSON.stringify({structuredQuery}),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!resp.ok) {
-    const bodyText = await resp.text().catch(() => '');
-    throw new Error(`Firestore REST query ${collectionId} failed (${resp.status}): ${bodyText}`);
-  }
-  const rows = (await resp.json()) as Array<{document?: FirestoreRestDocument}>;
-  return rows
-    .filter((row): row is {document: FirestoreRestDocument} => Boolean(row.document))
-    .map((row) => {
-      const fullName = row.document.name ?? '';
-      const id = fullName.split('/').pop() ?? '';
-      return {
-        id,
-        ...decodeFirestoreFields(row.document.fields),
-      } as T;
+
+  const tryProxy = async (): Promise<T[]> => {
+    const resp = await fetch('/api/firestore-read/query', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({
+        collectionId,
+        ...(options.orderByField ? {orderByField: options.orderByField} : {}),
+        ...(options.orderByDirection ? {orderByDirection: options.orderByDirection} : {}),
+        ...(typeof options.limitCount === 'number' ? {limitCount: options.limitCount} : {}),
+        ...(options.equalFilter ? {equalFilter: options.equalFilter} : {}),
+      }),
+      signal: AbortSignal.timeout(12000),
     });
+    if (!resp.ok) {
+      const bodyText = await resp.text().catch(() => '');
+      throw new Error(`Firestore proxy query ${collectionId} failed (${resp.status}): ${bodyText}`);
+    }
+    const rows = (await resp.json()) as Array<{document?: FirestoreRestDocument}>;
+    return decodeRestQueryRows<T>(rows);
+  };
+
+  if (readTransportMode === 'proxy' && canUseSameOriginReadProxy()) {
+    try {
+      return await tryProxy();
+    } catch (proxyErr) {
+      if (!isNetworkOrTimeoutError(proxyErr)) {
+        throw proxyErr;
+      }
+      // Fall through and retry direct HTTPS once.
+    }
+  }
+
+  try {
+    const url = `${firestoreRestBase()}:runQuery?key=${encodeURIComponent(firebaseWebApiKey)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
+      body: JSON.stringify({structuredQuery}),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) {
+      const bodyText = await resp.text().catch(() => '');
+      throw new Error(`Firestore REST query ${collectionId} failed (${resp.status}): ${bodyText}`);
+    }
+    const rows = (await resp.json()) as Array<{document?: FirestoreRestDocument}>;
+    return decodeRestQueryRows<T>(rows);
+  } catch (directErr) {
+    if (canUseSameOriginReadProxy() && isNetworkOrTimeoutError(directErr)) {
+      const proxied = await tryProxy();
+      readTransportMode = 'proxy';
+      return proxied;
+    }
+    throw directErr;
+  }
 }
 
 async function testConnection() {
@@ -444,26 +558,41 @@ async function testConnection() {
     await Promise.race([
       getDocFromServer(doc(db, 'test', 'connection')),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new ReadTimeoutSentinelError()), 5000);
+        timer = setTimeout(() => reject(new ReadTimeoutSentinelError()), 8000);
       }),
     ]);
   } catch (error) {
     const offlineOrSlow =
       error instanceof ReadTimeoutSentinelError ||
-      (error instanceof Error && isOfflineOrUnavailableError(error));
+      (error instanceof Error && isNetworkOrTimeoutError(error));
     if (offlineOrSlow) {
-      // Verify whether HTTPS REST is reachable quickly before flagging config offline.
+      // 1) Verify whether direct HTTPS REST is reachable.
       try {
         const resp = await fetch(
           `${firestoreRestBase()}/test/connection?key=${encodeURIComponent(firebaseWebApiKey)}`,
-          {method: 'GET', signal: AbortSignal.timeout(5000)},
+          {method: 'GET', signal: AbortSignal.timeout(6000)},
         );
         if (resp.ok || resp.status === 404) {
-          preferRestReads = true;
+          readTransportMode = 'rest';
           return;
         }
       } catch {
-        // Both WebChannel and HTTPS REST unreachable
+        // Direct REST unreachable from browser
+      }
+      // 2) Verify whether the same-origin Express read proxy can reach Firestore.
+      if (canUseSameOriginReadProxy()) {
+        try {
+          const proxyResp = await fetch('/api/firestore-read/health', {
+            method: 'GET',
+            signal: AbortSignal.timeout(6000),
+          });
+          if (proxyResp.ok) {
+            readTransportMode = 'proxy';
+            return;
+          }
+        } catch {
+          // Proxy unreachable too
+        }
       }
       console.error('Please check your Firebase configuration. Firestore client is offline.');
     }
@@ -550,7 +679,13 @@ export function extractUserErrorMessage(
   if (lower.includes('quota exceeded') || lower.includes('resource-exhausted')) {
     return 'Firestore daily free-tier quota exceeded. Please try again after midnight Pacific or check billing quota.';
   }
-  if (lower.includes('client is offline') || lower.includes('unavailable') || lower.includes('network')) {
+  if (
+    lower.includes('client is offline') ||
+    lower.includes('unavailable') ||
+    lower.includes('network') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('load failed')
+  ) {
     return 'Network or Firestore connection unavailable. Check your internet connection and retry.';
   }
   if (lower.includes('deadline-exceeded') || lower.includes('timed out') || lower.includes('db_timeout')) {

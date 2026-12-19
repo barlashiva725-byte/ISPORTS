@@ -308,6 +308,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     try {
       if (profile) {
+        const needsOnboardingBackfill =
+          !profile.role ||
+          !profile.approvalStatus ||
+          !profile.verificationStatus ||
+          typeof profile.reviewedBy !== 'string' ||
+          typeof profile.adminNote !== 'string';
         // Owner updates modify ONLY permitted profile fields; protected fields remain immutable.
         await updateDoc(userRef, {
           fullName: fullName.trim().slice(0, VALIDATION_LIMITS.NAME_MAX),
@@ -318,6 +324,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           institutionName: cleanInstitution,
           gender,
           phone: phone.trim().slice(0, VALIDATION_LIMITS.PHONE_MAX),
+          ...(needsOnboardingBackfill
+            ? {
+                role: 'Student',
+                approvalStatus: 'Pending',
+                verificationStatus: 'Unverified',
+                reviewedBy: '',
+                adminNote: '',
+              }
+            : {}),
           updatedAt: serverTimestamp(),
         });
       } else {

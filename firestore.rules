@@ -478,12 +478,12 @@ service cloud.firestore {
         && isValidUserProfile(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
-        && incoming().role == existing().role
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (
             isOwner(userId)
+            && incoming().role == existing().role
             && incoming().approvalStatus == existing().approvalStatus
             && incoming().verificationStatus == existing().verificationStatus
             && incoming().reviewedBy == existing().reviewedBy
@@ -491,7 +491,18 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'updatedAt'])
           )
           || (
+            isOwner(userId)
+            && !existing().keys().hasAny(['role', 'approvalStatus', 'verificationStatus', 'reviewedBy', 'adminNote'])
+            && incoming().role == 'Student'
+            && incoming().approvalStatus == 'Pending'
+            && incoming().verificationStatus == 'Unverified'
+            && incoming().reviewedBy == ''
+            && incoming().adminNote == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'rollNumber', 'dob', 'age', 'department', 'institutionName', 'gender', 'phone', 'role', 'approvalStatus', 'verificationStatus', 'reviewedBy', 'adminNote', 'updatedAt'])
+          )
+          || (
             (isMainAdmin() || isActiveSubAdminAny('canApproveRegistrations'))
+            && incoming().role == existing().role
             && incoming().reviewedBy == request.auth.uid
             && (
               (incoming().approvalStatus == 'Approved' && incoming().verificationStatus == 'Verified')
