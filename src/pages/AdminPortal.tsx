@@ -1326,6 +1326,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'users', student.uid), {
+        ...(!student.role ? {role: 'Student'} : {}),
         approvalStatus: nextStatus,
         verificationStatus,
         adminNote: note,

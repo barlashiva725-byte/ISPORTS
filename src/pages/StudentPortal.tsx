@@ -678,7 +678,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 : 'bg-blue-100 text-blue-800'
             }`}
           >
-            {profile.approvalStatus} · {profile.verificationStatus}
+            {profile.approvalStatus || 'Pending'} · {profile.verificationStatus || 'Unverified'}
           </span>
         </div>
       )}

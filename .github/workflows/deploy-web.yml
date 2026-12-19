@@ -66,6 +66,12 @@ jobs:
             echo "Note: VITE_FIREBASE_DATABASE_ID not set; Firestore will use (default)."
           fi
 
+      - name: Run TypeScript check and unit tests
+        run: |
+          set -euo pipefail
+          npm run lint
+          npm test
+
       - name: Build web app for GitHub Pages
         env:
           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}

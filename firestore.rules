@@ -502,13 +502,13 @@ service cloud.firestore {
           )
           || (
             (isMainAdmin() || isActiveSubAdminAny('canApproveRegistrations'))
-            && incoming().role == existing().role
+            && ((!('role' in existing().keys()) && incoming().role == 'Student') || ('role' in existing().keys() && incoming().role == existing().role))
             && incoming().reviewedBy == request.auth.uid
             && (
               (incoming().approvalStatus == 'Approved' && incoming().verificationStatus == 'Verified')
               || (incoming().approvalStatus != 'Approved' && incoming().verificationStatus == 'Unverified')
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'verificationStatus', 'adminNote', 'reviewedBy', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'approvalStatus', 'verificationStatus', 'adminNote', 'reviewedBy', 'updatedAt'])
           )
         );
       allow delete: if isValidId(userId) && isAdmin();

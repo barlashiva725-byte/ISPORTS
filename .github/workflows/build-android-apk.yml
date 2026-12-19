@@ -123,13 +123,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          LATEST_FLAG="--latest"
+          if gh release view v1.0.0 >/dev/null 2>&1 || gh release view v1.0.0-debug >/dev/null 2>&1; then
+            LATEST_FLAG="--latest=false"
+          fi
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk iSPORTS-app.apk --clobber
-            gh release edit latest-apk --title "iSPORTS Android App (Latest APK)" --latest
+            gh release edit latest-apk --title "iSPORTS Android App (Latest APK)" "$LATEST_FLAG"
           else
             gh release create latest-apk iSPORTS-app.apk \
               --target "${{ github.sha }}" \
               --title "iSPORTS Android App (Latest APK)" \
               --notes "Download **iSPORTS-app.apk** below to install iSPORTS on your Android phone. Android may ask you to allow installing apps from your browser because this is a GitHub Actions debug-signed APK." \
-              --latest
+              "$LATEST_FLAG"
           fi

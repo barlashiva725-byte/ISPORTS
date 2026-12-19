@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: false
+
 jobs:
   build-debug-apk:
     name: Build Debug APK (assembleDebug)
@@ -180,7 +184,7 @@ jobs:
               while IFS= read -r asset; do
                 if [ -n "$asset" ] && [ "$asset" != "$APK_FILE" ]; then
                   case "$asset" in
-                    *.zip|*.apk)
+                    *.zip|*.ZIP|*.apk|*.APK)
                       echo "Removing stale release asset from $RELEASE_TAG: $asset"
                       gh release delete-asset "$RELEASE_TAG" "$asset" --yes
                       ;;
