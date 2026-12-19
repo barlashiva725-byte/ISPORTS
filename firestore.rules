@@ -47,58 +47,85 @@ service cloud.firestore {
       return isBootstrapAdmin() || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
-    function hasValidSubAdminBinding() {
-      return isVerifiedUser() && exists(/databases/$(database)/documents/sub_admin_bindings/$(request.auth.uid));
+    function subAdminDataMatchesEvent(acct, eventId, permKey) {
+      return acct.isActive == true
+        && acct.assignedEmail == request.auth.token.email
+        && acct.permissions[permKey] == true
+        && eventId in acct.assignedEventIds;
     }
 
-    function boundSubAdminAccountId() {
-      return get(/databases/$(database)/documents/sub_admin_bindings/$(request.auth.uid)).data.accountId;
+    function subAdminDataMatchesAny(acct, permKey) {
+      return acct.isActive == true
+        && acct.assignedEmail == request.auth.token.email
+        && acct.permissions[permKey] == true;
+    }
+
+    function isActiveSubAdminAccountForEvent(accountId, eventId, permKey) {
+      let acctPath = /databases/$(database)/documents/sub_admin_accounts/$(accountId);
+      return exists(acctPath)
+        && subAdminDataMatchesEvent(get(acctPath).data, eventId, permKey);
+    }
+
+    function isActiveSubAdminAccountAny(accountId, permKey) {
+      let acctPath = /databases/$(database)/documents/sub_admin_accounts/$(accountId);
+      return exists(acctPath)
+        && subAdminDataMatchesAny(get(acctPath).data, permKey);
     }
 
     function isActiveSubAdminForEvent(eventId, permKey) {
-      return hasValidSubAdminBinding()
-        && exists(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId()))
-        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.isActive == true
-        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.assignedEmail == request.auth.token.email
-        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.permissions[permKey] == true
-        && eventId in get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.assignedEventIds;
+      let bindingPath = /databases/$(database)/documents/sub_admin_bindings/$(request.auth.uid);
+      return isVerifiedUser()
+        && exists(bindingPath)
+        && isActiveSubAdminAccountForEvent(get(bindingPath).data.accountId, eventId, permKey);
     }
 
     function isActiveSubAdminAny(permKey) {
-      return hasValidSubAdminBinding()
-        && exists(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId()))
-        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.isActive == true
-        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.assignedEmail == request.auth.token.email
-        && get(/databases/$(database)/documents/sub_admin_accounts/$(boundSubAdminAccountId())).data.permissions[permKey] == true;
+      let bindingPath = /databases/$(database)/documents/sub_admin_bindings/$(request.auth.uid);
+      return isVerifiedUser()
+        && exists(bindingPath)
+        && isActiveSubAdminAccountAny(get(bindingPath).data.accountId, permKey);
     }
 
     function isAdmin() {
       return isMainAdmin();
     }
 
-    function hasValidInChargeBinding() {
-      return isVerifiedUser() && exists(/databases/$(database)/documents/incharge_bindings/$(request.auth.uid));
+    function inChargeDataMatchesEvent(acct, eventId) {
+      return acct.isActive == true
+        && acct.expiresAt > request.time
+        && acct.assignedEmail == request.auth.token.email
+        && eventId in acct.assignedEventIds;
     }
 
-    function boundInChargeAccountId() {
-      return get(/databases/$(database)/documents/incharge_bindings/$(request.auth.uid)).data.accountId;
+    function inChargeDataMatchesMatch(acct, eventId, matchId) {
+      return inChargeDataMatchesEvent(acct, eventId)
+        && (acct.assignedMatchIds.size() == 0 || matchId in acct.assignedMatchIds);
+    }
+
+    function isActiveInChargeAccountForEvent(accountId, eventId) {
+      let acctPath = /databases/$(database)/documents/incharge_accounts/$(accountId);
+      return exists(acctPath)
+        && inChargeDataMatchesEvent(get(acctPath).data, eventId);
+    }
+
+    function isActiveInChargeAccountForMatch(accountId, eventId, matchId) {
+      let acctPath = /databases/$(database)/documents/incharge_accounts/$(accountId);
+      return exists(acctPath)
+        && inChargeDataMatchesMatch(get(acctPath).data, eventId, matchId);
     }
 
     function isActiveInChargeForEvent(eventId) {
-      return hasValidInChargeBinding()
-        && exists(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId()))
-        && get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.isActive == true
-        && get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.expiresAt > request.time
-        && get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedEmail == request.auth.token.email
-        && eventId in get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedEventIds;
+      let bindingPath = /databases/$(database)/documents/incharge_bindings/$(request.auth.uid);
+      return isVerifiedUser()
+        && exists(bindingPath)
+        && isActiveInChargeAccountForEvent(get(bindingPath).data.accountId, eventId);
     }
 
     function isActiveInChargeMatchAllowed(eventId, matchId) {
-      return isActiveInChargeForEvent(eventId)
-        && (
-          get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedMatchIds.size() == 0
-          || matchId in get(/databases/$(database)/documents/incharge_accounts/$(boundInChargeAccountId())).data.assignedMatchIds
-        );
+      let bindingPath = /databases/$(database)/documents/incharge_bindings/$(request.auth.uid);
+      return isVerifiedUser()
+        && exists(bindingPath)
+        && isActiveInChargeAccountForMatch(get(bindingPath).data.accountId, eventId, matchId);
     }
 
     function isValidEngine(val) {
@@ -123,6 +150,144 @@ service cloud.firestore {
 
     function isBoundedMapArray(arr, maxLen) {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function hasExactKeys(data, keys) {
+      return data.size() == keys.size() && data.keys().hasOnly(keys);
+    }
+
+    function auditAfterMatches(a, scoreId, eventId, matchId, expectedAction, expectedRole, minReasonLen) {
+      return a.scoreId == scoreId
+        && a.eventId == eventId
+        && a.matchId == matchId
+        && a.action == expectedAction
+        && a.actorUid == request.auth.uid
+        && a.actorRole == expectedRole
+        && a.reason.size() >= minReasonLen
+        && a.createdAt == request.time;
+    }
+
+    function hasValidAuditPath(auditPath, scoreId, eventId, matchId, expectedAction, expectedRole, minReasonLen) {
+      return !exists(auditPath)
+        && existsAfter(auditPath)
+        && auditAfterMatches(getAfter(auditPath).data, scoreId, eventId, matchId, expectedAction, expectedRole, minReasonLen);
+    }
+
+    function hasValidAuditLink(scoreId, eventId, matchId, details, expectedAction, expectedRole, minReasonLen) {
+      return 'lastAuditId' in details
+        && isValidId(details.lastAuditId)
+        && hasValidAuditPath(
+          /databases/$(database)/documents/score_audit/$(details.lastAuditId),
+          scoreId, eventId, matchId, expectedAction, expectedRole, minReasonLen
+        );
+    }
+
+    function correctionAfterMatches(c, scoreId, eventId, matchId, expectedRole) {
+      return c.scoreId == scoreId
+        && c.eventId == eventId
+        && c.matchId == matchId
+        && c.actorUid == request.auth.uid
+        && c.actorRole == expectedRole
+        && c.reason.size() >= 5
+        && c.createdAt == request.time;
+    }
+
+    function hasValidCorrectionPath(corrPath, scoreId, eventId, matchId, expectedRole) {
+      return !exists(corrPath)
+        && existsAfter(corrPath)
+        && correctionAfterMatches(getAfter(corrPath).data, scoreId, eventId, matchId, expectedRole);
+    }
+
+    function hasValidCorrectionLink(scoreId, eventId, matchId, details, expectedRole) {
+      return 'lastCorrectionId' in details
+        && isValidId(details.lastCorrectionId)
+        && hasValidCorrectionPath(
+          /databases/$(database)/documents/score_corrections/$(details.lastCorrectionId),
+          scoreId, eventId, matchId, expectedRole
+        );
+    }
+
+    function scoreAfterMatches(s, eventId, matchId) {
+      return s.eventId == eventId
+        && s.matchId == matchId
+        && s.lastUpdatedByUid == request.auth.uid
+        && s.updatedAt == request.time;
+    }
+
+    function scoreAfterMatchesAudit(s, eventId, matchId, action) {
+      return scoreAfterMatches(s, eventId, matchId)
+        && (
+          (action == 'DRAFT_SAVED' && s.status == 'Draft')
+          || (action == 'SUBMITTED' && s.status == 'Submitted')
+          || (action == 'CORRECTED' && s.status == 'Corrected')
+        );
+    }
+
+    function regNotifMatches(reg, data) {
+      return isActiveSubAdminForEvent(reg.eventId, 'canApproveRegistrations')
+        && reg.studentUid == data.recipientUid
+        && reg.reviewedBy == request.auth.uid
+        && reg.updatedAt == request.time;
+    }
+
+    function isValidSubAdminRegNotif(notificationId, data) {
+      let parts = notificationId.split('__');
+      let regPath = /databases/$(database)/documents/registrations/$(parts[1]);
+      return notificationId.matches('^ntf_reg__[a-zA-Z0-9_\\-]+__[0-9]+$')
+        && parts.size() == 3
+        && data.category == 'Registration'
+        && existsAfter(regPath)
+        && regNotifMatches(getAfter(regPath).data, data);
+    }
+
+    function profNotifMatches(u) {
+      return u.reviewedBy == request.auth.uid
+        && u.updatedAt == request.time;
+    }
+
+    function isValidSubAdminProfileNotif(notificationId, data) {
+      let parts = notificationId.split('__');
+      let userPath = /databases/$(database)/documents/users/$(data.recipientUid);
+      return notificationId.matches('^ntf_prof__[a-zA-Z0-9_\\-]+__[0-9]+$')
+        && parts.size() == 3
+        && data.category == 'Account'
+        && isActiveSubAdminAny('canApproveRegistrations')
+        && parts[1] == data.recipientUid
+        && existsAfter(userPath)
+        && profNotifMatches(getAfter(userPath).data);
+    }
+
+    function certNotifMatches(c, data) {
+      return isActiveSubAdminForEvent(c.eventId, 'canUploadCertificates')
+        && c.studentUid == data.recipientUid
+        && c.uploadedBy == request.auth.uid
+        && c.createdAt == request.time;
+    }
+
+    function isValidSubAdminCertNotif(notificationId, data) {
+      let parts = notificationId.split('__');
+      let certPath = /databases/$(database)/documents/certificates/$(parts[1]);
+      return notificationId.matches('^ntf_cert__[a-zA-Z0-9_\\-]+$')
+        && parts.size() == 2
+        && data.category == 'Result'
+        && existsAfter(certPath)
+        && certNotifMatches(getAfter(certPath).data, data);
+    }
+
+    function studentRegNotifMatches(reg) {
+      return reg.studentUid == request.auth.uid
+        && reg.createdAt == request.time;
+    }
+
+    function isValidStudentRegNotif(notificationId, data) {
+      let parts = notificationId.split('__');
+      let regPath = /databases/$(database)/documents/registrations/$(parts[1]);
+      return notificationId.matches('^ntf_sreg__[a-zA-Z0-9_\\-]+__[0-9]+$')
+        && parts.size() == 3
+        && data.category == 'Registration'
+        && data.recipientUid == request.auth.uid
+        && existsAfter(regPath)
+        && studentRegNotifMatches(getAfter(regPath).data);
     }
 
     // =========================================================================
@@ -324,8 +489,7 @@ service cloud.firestore {
     }
 
     function isValidScoreRecord(data) {
-      return data.keys().hasAll(['matchId', 'eventId', 'sportKey', 'scoringEngine', 'scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['matchId', 'eventId', 'sportKey', 'scoringEngine', 'scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'createdAt', 'updatedAt'])
+      return hasExactKeys(data, ['matchId', 'eventId', 'sportKey', 'scoringEngine', 'scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'createdAt', 'updatedAt'])
         && isValidId(data.matchId)
         && isValidId(data.eventId)
         && data.sportKey is string && data.sportKey.size() >= 2 && data.sportKey.size() <= 48
@@ -333,14 +497,13 @@ service cloud.firestore {
         && data.scoreA is number && data.scoreA >= -500 && data.scoreA <= 100000
         && data.scoreB is number && data.scoreB >= -500 && data.scoreB <= 100000
         && data.metricLabel is string && data.metricLabel.size() <= 240
-        && data.details is map && data.details.keys().size() <= 24
+        && data.details is map && data.details.size() <= 24
         && isBoundedMapArray(data.heatEntries, 12)
         && data.winnerName is string && data.winnerName.size() <= 100
         && data.status is string && data.status in ['Draft', 'Submitted', 'Corrected', 'Locked']
         && data.correctionCount is int && data.correctionCount >= 0 && data.correctionCount <= 100
         && (data.submittedAt == null || data.submittedAt is timestamp)
         && (data.lockedAt == null || data.lockedAt is timestamp)
-        && isValidId(data.lastUpdatedByUid)
         && data.lastUpdatedByUid == request.auth.uid
         && data.lastUpdatedByName is string && data.lastUpdatedByName.size() >= 1 && data.lastUpdatedByName.size() <= 100
         && data.createdAt is timestamp
@@ -348,15 +511,10 @@ service cloud.firestore {
     }
 
     function isValidScoreCorrection(data) {
-      return data.keys().hasAll(['scoreId', 'matchId', 'eventId', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
-        && data.keys().hasOnly(['scoreId', 'matchId', 'eventId', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
-        && isValidId(data.scoreId)
-        && isValidId(data.matchId)
-        && isValidId(data.eventId)
+      return hasExactKeys(data, ['scoreId', 'matchId', 'eventId', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
         && data.previousSummary is string && data.previousSummary.size() >= 1 && data.previousSummary.size() <= 240
         && data.newSummary is string && data.newSummary.size() >= 1 && data.newSummary.size() <= 240
         && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 300
-        && isValidId(data.actorUid)
         && data.actorUid == request.auth.uid
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
         && data.actorRole is string && data.actorRole in ['Admin', 'SubAdmin', 'InCharge']
@@ -364,16 +522,11 @@ service cloud.firestore {
     }
 
     function isValidScoreAudit(data) {
-      return data.keys().hasAll(['scoreId', 'matchId', 'eventId', 'action', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
-        && data.keys().hasOnly(['scoreId', 'matchId', 'eventId', 'action', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
-        && isValidId(data.scoreId)
-        && isValidId(data.matchId)
-        && isValidId(data.eventId)
+      return hasExactKeys(data, ['scoreId', 'matchId', 'eventId', 'action', 'previousSummary', 'newSummary', 'reason', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
         && data.action is string && data.action in ['DRAFT_SAVED', 'SUBMITTED', 'CORRECTED', 'LOCKED', 'UNLOCKED', 'ADMIN_CORRECTION', 'REG_APPROVED', 'REG_REJECTED', 'ACCOUNT_CREATED', 'ACCOUNT_TOGGLED', 'EVENT_MODIFIED', 'RESULTS_PUBLISHED', 'CERTIFICATE_UPLOADED', 'SETTINGS_UPDATED']
         && data.previousSummary is string && data.previousSummary.size() <= 240
         && data.newSummary is string && data.newSummary.size() >= 1 && data.newSummary.size() <= 240
         && data.reason is string && data.reason.size() <= 300
-        && isValidId(data.actorUid)
         && data.actorUid == request.auth.uid
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
         && data.actorRole is string && data.actorRole in ['Admin', 'SubAdmin', 'InCharge']
@@ -381,15 +534,10 @@ service cloud.firestore {
     }
 
     function isValidAuditAlert(data) {
-      return data.keys().hasAll(['eventId', 'matchId', 'scoreId', 'alertType', 'severity', 'message', 'triggeredByUid', 'triggeredByName', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['eventId', 'matchId', 'scoreId', 'alertType', 'severity', 'message', 'triggeredByUid', 'triggeredByName', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
-        && isValidId(data.eventId)
-        && isValidId(data.matchId)
-        && isValidId(data.scoreId)
+      return hasExactKeys(data, ['eventId', 'matchId', 'scoreId', 'alertType', 'severity', 'message', 'triggeredByUid', 'triggeredByName', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
         && data.alertType is string && data.alertType in ['POST_SUBMIT_CORRECTION', 'THREE_PLUS_CORRECTIONS_MATCH', 'RAPID_CORRECTIONS_10M', 'FIVE_PLUS_CORRECTIONS_INCHARGE']
         && data.severity is string && data.severity in ['Medium', 'High', 'Critical']
         && data.message is string && data.message.size() >= 4 && data.message.size() <= 320
-        && isValidId(data.triggeredByUid)
         && data.triggeredByName is string && data.triggeredByName.size() >= 1 && data.triggeredByName.size() <= 100
         && data.status is string && data.status in ['Open', 'Acknowledged', 'Resolved']
         && data.resolvedBy is string && data.resolvedBy.size() <= 128
@@ -762,12 +910,27 @@ service cloud.firestore {
         && incoming().correctionCount == 0
         && (
           (incoming().status == 'Draft' && incoming().submittedAt == null)
-          || (incoming().status != 'Draft' && incoming().submittedAt == request.time)
+          || (incoming().status == 'Submitted' && incoming().submittedAt == request.time)
         )
         && incoming().lockedAt == null
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isMainAdmin() || isActiveInChargeMatchAllowed(incoming().eventId, incoming().matchId));
+        && (
+          (
+            isMainAdmin()
+            && (
+              (incoming().status == 'Draft' && hasValidAuditLink(scoreId, incoming().eventId, incoming().matchId, incoming().details, 'DRAFT_SAVED', 'Admin', 0))
+              || (incoming().status == 'Submitted' && hasValidAuditLink(scoreId, incoming().eventId, incoming().matchId, incoming().details, 'SUBMITTED', 'Admin', 0))
+            )
+          )
+          || (
+            isActiveInChargeMatchAllowed(incoming().eventId, incoming().matchId)
+            && (
+              (incoming().status == 'Draft' && hasValidAuditLink(scoreId, incoming().eventId, incoming().matchId, incoming().details, 'DRAFT_SAVED', 'InCharge', 0))
+              || (incoming().status == 'Submitted' && hasValidAuditLink(scoreId, incoming().eventId, incoming().matchId, incoming().details, 'SUBMITTED', 'InCharge', 0))
+            )
+          )
+        );
       allow update: if isValidId(scoreId)
         && isValidScoreRecord(incoming())
         && incoming().matchId == existing().matchId
@@ -778,18 +941,90 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['scoreA', 'scoreB', 'metricLabel', 'details', 'heatEntries', 'winnerName', 'status', 'correctionCount', 'submittedAt', 'lockedAt', 'lastUpdatedByUid', 'lastUpdatedByName', 'updatedAt'])
         && (
-          isMainAdmin()
+          (
+            isMainAdmin()
+            && (
+              (
+                existing().status == 'Draft'
+                && incoming().status == 'Draft'
+                && incoming().submittedAt == null
+                && incoming().lockedAt == null
+                && incoming().correctionCount == 0
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'DRAFT_SAVED', 'Admin', 0)
+              )
+              || (
+                existing().status == 'Draft'
+                && incoming().status == 'Submitted'
+                && incoming().submittedAt == request.time
+                && incoming().lockedAt == null
+                && incoming().correctionCount == 0
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'SUBMITTED', 'Admin', 0)
+              )
+              || (
+                existing().status != 'Locked'
+                && incoming().status == 'Locked'
+                && incoming().lockedAt == request.time
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lockedAt', 'details', 'lastUpdatedByUid', 'lastUpdatedByName', 'updatedAt'])
+                && incoming().details.diff(existing().details).affectedKeys().hasOnly(['lastAuditId'])
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'LOCKED', 'Admin', 5)
+              )
+              || (
+                existing().status == 'Locked'
+                && incoming().status == 'Submitted'
+                && incoming().lockedAt == null
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lockedAt', 'details', 'lastUpdatedByUid', 'lastUpdatedByName', 'updatedAt'])
+                && incoming().details.diff(existing().details).affectedKeys().hasOnly(['lastAuditId'])
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'UNLOCKED', 'Admin', 5)
+              )
+              || (
+                existing().status in ['Submitted', 'Corrected', 'Locked']
+                && incoming().status == 'Corrected'
+                && incoming().correctionCount == existing().correctionCount + 1
+                && (
+                  (existing().submittedAt == null && incoming().submittedAt == request.time)
+                  || (existing().submittedAt != null && incoming().submittedAt == existing().submittedAt)
+                )
+                && incoming().lockedAt == existing().lockedAt
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'ADMIN_CORRECTION', 'Admin', 5)
+                && hasValidCorrectionLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'Admin')
+              )
+            )
+          )
           || (
             isActiveInChargeMatchAllowed(existing().eventId, existing().matchId)
             && existing().status != 'Locked'
             && (
-              (existing().status == 'Draft' && incoming().status == 'Draft' && incoming().submittedAt == null && incoming().lockedAt == null && incoming().correctionCount == 0)
-              || (existing().status == 'Draft' && incoming().status == 'Submitted' && incoming().submittedAt == request.time && incoming().lockedAt == null && incoming().correctionCount == 0)
-              || (existing().status in ['Submitted', 'Corrected'] && incoming().status == 'Corrected' && existing().submittedAt != null && request.time <= existing().submittedAt + duration.value(45, 'm') && incoming().submittedAt == existing().submittedAt && incoming().lockedAt == null && incoming().correctionCount == existing().correctionCount + 1)
+              (
+                existing().status == 'Draft'
+                && incoming().status == 'Draft'
+                && incoming().submittedAt == null
+                && incoming().lockedAt == null
+                && incoming().correctionCount == 0
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'DRAFT_SAVED', 'InCharge', 0)
+              )
+              || (
+                existing().status == 'Draft'
+                && incoming().status == 'Submitted'
+                && incoming().submittedAt == request.time
+                && incoming().lockedAt == null
+                && incoming().correctionCount == 0
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'SUBMITTED', 'InCharge', 0)
+              )
+              || (
+                existing().status in ['Submitted', 'Corrected']
+                && incoming().status == 'Corrected'
+                && existing().submittedAt != null
+                && request.time <= existing().submittedAt + duration.value(45, 'm')
+                && incoming().submittedAt == existing().submittedAt
+                && incoming().lockedAt == null
+                && incoming().correctionCount == existing().correctionCount + 1
+                && hasValidAuditLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'CORRECTED', 'InCharge', 5)
+                && hasValidCorrectionLink(scoreId, existing().eventId, existing().matchId, incoming().details, 'InCharge')
+              )
             )
           )
         );
-      allow delete: if isValidId(scoreId) && isMainAdmin();
+      allow delete: if false;
     }
 
     match /score_corrections/{correctionId} {
@@ -803,12 +1038,13 @@ service cloud.firestore {
         || isActiveInChargeForEvent(existing().eventId);
       allow create: if isValidId(correctionId)
         && isValidScoreCorrection(incoming())
+        && incoming().actorRole in ['Admin', 'InCharge']
         && incoming().createdAt == request.time
-        && (
-          (isMainAdmin() && incoming().actorRole == 'Admin')
-          || (isActiveSubAdminForEvent(incoming().eventId, 'canReviewAudit') && incoming().actorRole == 'SubAdmin')
-          || (isActiveInChargeMatchAllowed(incoming().eventId, incoming().matchId) && incoming().actorRole == 'InCharge')
-        );
+        && isValidId(incoming().scoreId)
+        && existsAfter(/databases/$(database)/documents/scores/$(incoming().scoreId))
+        && scoreAfterMatches(getAfter(/databases/$(database)/documents/scores/$(incoming().scoreId)).data, incoming().eventId, incoming().matchId)
+        && getAfter(/databases/$(database)/documents/scores/$(incoming().scoreId)).data.status == 'Corrected'
+        && getAfter(/databases/$(database)/documents/scores/$(incoming().scoreId)).data.details.lastCorrectionId == correctionId;
       allow update: if false;
       allow delete: if false;
     }
@@ -826,16 +1062,62 @@ service cloud.firestore {
         && isValidScoreAudit(incoming())
         && incoming().createdAt == request.time
         && (
-          (isMainAdmin() && incoming().actorRole == 'Admin')
+          (
+            incoming().actorRole == 'InCharge'
+            && isValidId(incoming().scoreId)
+            && incoming().action in ['DRAFT_SAVED', 'SUBMITTED', 'CORRECTED']
+            && (incoming().action != 'CORRECTED' || incoming().reason.size() >= 5)
+            && existsAfter(/databases/$(database)/documents/scores/$(incoming().scoreId))
+            && scoreAfterMatchesAudit(getAfter(/databases/$(database)/documents/scores/$(incoming().scoreId)).data, incoming().eventId, incoming().matchId, incoming().action)
+            && getAfter(/databases/$(database)/documents/scores/$(incoming().scoreId)).data.details.lastAuditId == auditId
+          )
           || (
-            incoming().actorRole == 'SubAdmin' && (
-              isActiveSubAdminAny('canReviewAudit')
-              || (incoming().action == 'EVENT_MODIFIED' && isActiveSubAdminAny('canManageEvents'))
-              || (incoming().action == 'RESULTS_PUBLISHED' && isActiveSubAdminForEvent(incoming().eventId, 'canManageEvents'))
-              || (incoming().action in ['REG_APPROVED', 'REG_REJECTED'] && isActiveSubAdminForEvent(incoming().eventId, 'canApproveRegistrations'))
+            incoming().actorRole == 'Admin'
+            && isMainAdmin()
+            && (incoming().action != 'ADMIN_CORRECTION' || incoming().reason.size() >= 5)
+          )
+          || (
+            incoming().actorRole == 'SubAdmin'
+            && (
+              (
+                incoming().action == 'EVENT_MODIFIED'
+                && (
+                  isActiveSubAdminForEvent(incoming().eventId, 'canManageEvents')
+                  || (
+                    isActiveSubAdminAny('canManageEvents')
+                    && incoming().eventId == incoming().matchId
+                    && incoming().scoreId == incoming().eventId
+                    && !exists(/databases/$(database)/documents/events/$(incoming().eventId))
+                    && existsAfter(/databases/$(database)/documents/events/$(incoming().eventId))
+                    && getAfter(/databases/$(database)/documents/events/$(incoming().eventId)).data.createdBy == request.auth.uid
+                    && getAfter(/databases/$(database)/documents/events/$(incoming().eventId)).data.createdAt == request.time
+                  )
+                )
+              )
+              || (
+                incoming().action == 'RESULTS_PUBLISHED'
+                && isActiveSubAdminForEvent(incoming().eventId, 'canManageEvents')
+                && existsAfter(/databases/$(database)/documents/events/$(incoming().eventId))
+                && getAfter(/databases/$(database)/documents/events/$(incoming().eventId)).data.updatedAt == request.time
+              )
+              || (
+                incoming().action in ['REG_APPROVED', 'REG_REJECTED']
+                && isActiveSubAdminForEvent(incoming().eventId, 'canApproveRegistrations')
+                && existsAfter(/databases/$(database)/documents/registrations/$(incoming().scoreId))
+                && getAfter(/databases/$(database)/documents/registrations/$(incoming().scoreId)).data.eventId == incoming().eventId
+                && getAfter(/databases/$(database)/documents/registrations/$(incoming().scoreId)).data.reviewedBy == request.auth.uid
+                && getAfter(/databases/$(database)/documents/registrations/$(incoming().scoreId)).data.updatedAt == request.time
+              )
+              || (
+                incoming().action == 'CERTIFICATE_UPLOADED'
+                && isActiveSubAdminForEvent(incoming().eventId, 'canUploadCertificates')
+                && existsAfter(/databases/$(database)/documents/certificates/$(incoming().scoreId))
+                && getAfter(/databases/$(database)/documents/certificates/$(incoming().scoreId)).data.eventId == incoming().eventId
+                && getAfter(/databases/$(database)/documents/certificates/$(incoming().scoreId)).data.uploadedBy == request.auth.uid
+                && getAfter(/databases/$(database)/documents/certificates/$(incoming().scoreId)).data.createdAt == request.time
+              )
             )
           )
-          || (isActiveInChargeForEvent(incoming().eventId) && incoming().actorRole == 'InCharge')
         );
       allow update: if false;
       allow delete: if false;
@@ -857,7 +1139,14 @@ service cloud.firestore {
         && incoming().resolvedBy == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isMainAdmin() || isActiveInChargeForEvent(incoming().eventId));
+        && (
+          (
+            isValidId(incoming().scoreId)
+            && existsAfter(/databases/$(database)/documents/scores/$(incoming().scoreId))
+            && scoreAfterMatchesAudit(getAfter(/databases/$(database)/documents/scores/$(incoming().scoreId)).data, incoming().eventId, incoming().matchId, 'CORRECTED')
+          )
+          || isMainAdmin()
+        );
       allow update: if isValidId(alertId)
         && (isMainAdmin() || isActiveSubAdminForEvent(existing().eventId, 'canReviewAudit'))
         && isValidAuditAlert(incoming())
@@ -935,13 +1224,15 @@ service cloud.firestore {
       allow create: if isValidId(notificationId)
         && isVerifiedUser()
         && isValidNotification(incoming())
+        && incoming().isRead == false
         && incoming().createdBy == request.auth.uid
         && incoming().createdAt == request.time
         && (
           isMainAdmin()
-          || isActiveSubAdminAny('canApproveRegistrations')
-          || (isActiveSubAdminAny('canUploadCertificates') && incoming().category == 'Result')
-          || (incoming().recipientUid == request.auth.uid && incoming().category == 'Registration')
+          || isValidSubAdminRegNotif(notificationId, incoming())
+          || isValidSubAdminProfileNotif(notificationId, incoming())
+          || isValidSubAdminCertNotif(notificationId, incoming())
+          || isValidStudentRegNotif(notificationId, incoming())
         );
       allow update: if isValidId(notificationId)
         && isVerifiedUser()

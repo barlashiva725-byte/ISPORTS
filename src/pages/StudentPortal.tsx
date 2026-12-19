@@ -420,7 +420,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
     const regId = `${registerTarget.id}_${user.uid}`;
     const regRef = doc(db, 'registrations', regId);
-    const notifId = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const notifId = `ntf_sreg__${regId}__${Date.now()}`;
 
     try {
       const batch = writeBatch(db);

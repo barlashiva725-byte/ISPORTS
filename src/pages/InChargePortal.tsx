@@ -298,7 +298,9 @@ export const InChargePortal: React.FC<InChargePortalProps> = ({
 
   const cleanDetailsMap = (raw: ScoreDetailsMap): ScoreDetailsMap => {
     const out: ScoreDetailsMap = {};
-    for (const [k, v] of Object.entries(raw).slice(0, 24)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === 'lastAuditId' || k === 'lastCorrectionId') continue;
+      if (Object.keys(out).length >= 22) break;
       if (v !== undefined && v !== null) {
         out[k] = typeof v === 'string' ? v.slice(0, 64) : v;
       }
@@ -399,6 +401,16 @@ export const InChargePortal: React.FC<InChargePortalProps> = ({
     ).slice(0, VALIDATION_LIMITS.NAME_MAX);
     const batch = writeBatch(db);
     const scoreRef = doc(db, 'scores', scoreId);
+    const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const corrId =
+      targetStatus === 'Corrected'
+        ? `cor_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+        : '';
+    const detailsWithAudit: ScoreDetailsMap = {
+      ...cleanDetailsMap(nextDetails),
+      lastAuditId: auditId,
+      ...(corrId ? {lastCorrectionId: corrId} : {}),
+    };
     const nextCorrectionCount =
       targetStatus === 'Corrected' ? (existing?.correctionCount ?? 0) + 1 : 0;
 
@@ -407,7 +419,7 @@ export const InChargePortal: React.FC<InChargePortalProps> = ({
         scoreA: outcome.scoreA,
         scoreB: outcome.scoreB,
         metricLabel: finalMetric,
-        details: cleanDetailsMap(nextDetails),
+        details: detailsWithAudit,
         heatEntries: rankedHeat.slice(0, 12),
         winnerName: computedWinner.slice(0, VALIDATION_LIMITS.NAME_MAX),
         status: targetStatus,
@@ -434,7 +446,7 @@ export const InChargePortal: React.FC<InChargePortalProps> = ({
         scoreA: outcome.scoreA,
         scoreB: outcome.scoreB,
         metricLabel: finalMetric,
-        details: cleanDetailsMap(nextDetails),
+        details: detailsWithAudit,
         heatEntries: rankedHeat.slice(0, 12),
         winnerName: computedWinner.slice(0, VALIDATION_LIMITS.NAME_MAX),
         status: targetStatus,
@@ -456,7 +468,6 @@ export const InChargePortal: React.FC<InChargePortalProps> = ({
       });
     }
 
-    const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const auditAction =
       targetStatus === 'Draft'
         ? 'DRAFT_SAVED'
@@ -482,7 +493,6 @@ export const InChargePortal: React.FC<InChargePortalProps> = ({
     });
 
     if (targetStatus === 'Corrected') {
-      const corrId = `cor_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       batch.set(doc(db, 'score_corrections', corrId), {
         scoreId,
         matchId: match.id,

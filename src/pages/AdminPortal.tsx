@@ -48,7 +48,7 @@ import {GoogleWorkspaceHub} from '../components/GoogleWorkspaceHub';
 import {PortalAuthCard} from '../components/PortalAuthCard';
 import {SpecializedScoringEditor} from '../components/SpecializedScoringEditor';
 import {useAuth} from '../context/AuthContext';
-import {db, OperationType, reportFirestoreActionError} from '../lib/firebase';
+import {auth, db, OperationType, reportFirestoreActionError} from '../lib/firebase';
 import {APP_IMAGES} from '../lib/sportTheme';
 import {buildReportTable, exportReportCsv, type ReportKind} from '../lib/reports';
 import {
@@ -157,6 +157,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const cleanScoreDetails = (details: ScoreDetailsMap): ScoreDetailsMap => {
     const cleaned: ScoreDetailsMap = {};
     for (const [key, value] of Object.entries(details)) {
+      if (key === 'lastAuditId' || key === 'lastCorrectionId') continue;
+      if (Object.keys(cleaned).length >= 22) break;
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
         cleaned[key] = value;
       }
@@ -363,10 +365,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   }, [isMainAdmin, fetchGitHubStatus]);
 
   const loadAdminData = useCallback(async () => {
-    if (!authReady || !user || !isAdmin) return;
+    if (!authReady || !user || !isAdmin || auth.currentUser?.uid !== user.uid) return;
     setLoadingAdmin(true);
     let firstLoadError: string | null = null;
     const captureLoadErr = (error: unknown, op: OperationType, path: string) => {
+      if (!auth.currentUser || auth.currentUser.uid !== user.uid) return null;
       const msg = reportFirestoreActionError(error, op, path);
       if (!firstLoadError) firstLoadError = msg;
       return null;
@@ -1270,7 +1273,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      const ntfId = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const ntfId = `ntf_reg__${reg.id}__${Date.now()}`;
       batch.set(doc(db, 'notifications', ntfId), {
         recipientUid: reg.studentUid,
         title: `Registration ${nextStatus}: ${reg.eventName}`,
@@ -1334,7 +1337,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      const ntfId = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const ntfId = `ntf_prof__${student.uid}__${Date.now()}`;
       batch.set(doc(db, 'notifications', ntfId), {
         recipientUid: student.uid,
         title: `Student Profile ${nextStatus}`,
@@ -1585,15 +1588,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const handleLockOrUnlockScore = async (score: ScoreRecord, lock: boolean) => {
     if (!user || !isMainAdmin) return;
+    const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const batch = writeBatch(db);
     batch.update(doc(db, 'scores', score.id), {
       status: lock ? 'Locked' : 'Submitted',
       lockedAt: lock ? serverTimestamp() : null,
+      details: {
+        ...(score.details ?? {}),
+        lastAuditId: auditId,
+      },
       lastUpdatedByUid: user.uid,
       lastUpdatedByName: (user.displayName || user.email || 'Admin').slice(0, 100),
       updatedAt: serverTimestamp(),
     });
-    const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     batch.set(doc(db, 'score_audit', auditId), {
       scoreId: score.id,
       matchId: score.matchId,
@@ -1676,7 +1683,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     setBusy(true);
     try {
-      const cleanedDetails = cleanScoreDetails(editDetails);
+      const corrId = `cor_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const audId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const cleanedDetails: ScoreDetailsMap = {
+        ...cleanScoreDetails(editDetails),
+        lastAuditId: audId,
+        lastCorrectionId: corrId,
+      };
       const batch = writeBatch(db);
       batch.update(doc(db, 'scores', editingScore.id), {
         scoreA: outcome.scoreA,
@@ -1702,7 +1715,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         });
       }
 
-      const corrId = `cor_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       batch.set(doc(db, 'score_corrections', corrId), {
         scoreId: editingScore.id,
         matchId: editingScore.matchId,
@@ -1716,7 +1728,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         createdAt: serverTimestamp(),
       });
 
-      const audId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       batch.set(doc(db, 'score_audit', audId), {
         scoreId: editingScore.id,
         matchId: editingScore.matchId,
@@ -1863,7 +1874,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      const ntfId = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const ntfId = `ntf_cert__${certId}`;
       batch.set(doc(db, 'notifications', ntfId), {
         recipientUid: student.uid,
         title: `Certificate Awarded: ${certPosition} — ${evt.name}`,
