@@ -2,12 +2,58 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const envApiKey = (process.env.VITE_FIREBASE_API_KEY || env.VITE_FIREBASE_API_KEY || '').trim();
+  const envAuthDomain = (
+    process.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    env.VITE_FIREBASE_AUTH_DOMAIN ||
+    ''
+  ).trim();
+  const envProjectId = (
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+  const envAppId = (process.env.VITE_FIREBASE_APP_ID || env.VITE_FIREBASE_APP_ID || '').trim();
+  const hasCompleteEnvFirebase = Boolean(envApiKey && envAuthDomain && envProjectId && envAppId);
+
+  let appletFirebaseConfig: Record<string, unknown> | null = null;
+  if (!hasCompleteEnvFirebase) {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      appletFirebaseConfig = {
+        ...parsed,
+        firestoreDatabaseId:
+          parsed.firestoreDatabaseId || 'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1',
+      };
+    }
+  }
+
+  const virtualFirebaseConfigId = 'virtual:firebase-applet-config';
+  const resolvedVirtualFirebaseConfigId = `\0${virtualFirebaseConfigId}`;
+
   return {
     plugins: [
+      {
+        name: 'firebase-applet-config-virtual-module',
+        resolveId(id: string) {
+          if (id === virtualFirebaseConfigId) {
+            return resolvedVirtualFirebaseConfigId;
+          }
+          return null;
+        },
+        load(id: string) {
+          if (id === resolvedVirtualFirebaseConfigId) {
+            return `export default ${JSON.stringify(appletFirebaseConfig)};`;
+          }
+          return null;
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({

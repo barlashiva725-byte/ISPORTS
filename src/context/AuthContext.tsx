@@ -32,6 +32,8 @@ import {
   db,
   executeReadWithRestFallback,
   fetchFirestoreDocRest,
+  firebaseAuthDomain,
+  firebaseProjectId,
   googleProvider,
   OperationType,
   queryFirestoreCollectionRest,
@@ -119,7 +121,8 @@ function formatFirebaseAuthError(error: unknown, fallback: string): string {
     return 'Another Sign-In window is already open. Complete or close it and try again.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
-    return 'This domain is not allowlisted under Firebase Authentication > Authorized domains.';
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not authorized in Firebase project "${firebaseProjectId}" (${firebaseAuthDomain}). Ensure the production build uses your target Firebase project config and that "${host}" is listed under Firebase Authentication > Settings > Authorized domains.`;
   }
   if (raw.includes('auth/network-request-failed')) {
     return 'Network error while contacting authentication servers. Check your connection and retry.';

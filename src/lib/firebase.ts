@@ -1,4 +1,4 @@
-import {initializeApp} from 'firebase/app';
+import {getApp, getApps, initializeApp, type FirebaseOptions} from 'firebase/app';
 import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
@@ -20,14 +20,49 @@ import {
   type Firestore,
   type FirestoreSettings,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import fallbackAppletConfig from 'virtual:firebase-applet-config';
 
-const app = initializeApp(firebaseConfig);
-export const firestoreProjectId = firebaseConfig.projectId;
-export const firebaseWebApiKey = firebaseConfig.apiKey;
-export const firestoreDatabaseId =
-  (firebaseConfig as {firestoreDatabaseId?: string}).firestoreDatabaseId ||
-  'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1';
+const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '';
+const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || '';
+const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() || '';
+const envStorageBucket = import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || '';
+const envMessagingSenderId = import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || '';
+const envAppId = import.meta.env.VITE_FIREBASE_APP_ID?.trim() || '';
+const envMeasurementId = import.meta.env.VITE_FIREBASE_MEASUREMENT_ID?.trim() || '';
+const envDatabaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID?.trim() || '';
+
+const hasAnyEnvOverride = Boolean(envApiKey || envAuthDomain || envProjectId || envAppId);
+const hasCompleteEnvConfig = Boolean(envApiKey && envAuthDomain && envProjectId && envAppId);
+
+if (hasAnyEnvOverride && !hasCompleteEnvConfig) {
+  console.warn(
+    'Incomplete VITE_FIREBASE_* configuration; falling back to firebase-applet-config.json. Provide VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID together.',
+  );
+}
+
+const activeFirebaseConfig: FirebaseOptions = hasCompleteEnvConfig
+  ? {
+      apiKey: envApiKey,
+      authDomain: envAuthDomain,
+      projectId: envProjectId,
+      ...(envStorageBucket ? {storageBucket: envStorageBucket} : {}),
+      ...(envMessagingSenderId ? {messagingSenderId: envMessagingSenderId} : {}),
+      appId: envAppId,
+      ...(envMeasurementId ? {measurementId: envMeasurementId} : {}),
+    }
+  : (fallbackAppletConfig ?? {});
+
+const app = getApps().length > 0 ? getApp() : initializeApp(activeFirebaseConfig);
+
+export const firebaseConfigSource = hasCompleteEnvConfig ? 'env' : 'applet-config';
+export const firebaseProjectId = activeFirebaseConfig.projectId || '';
+export const firebaseAuthDomain = activeFirebaseConfig.authDomain || '';
+export const firebaseAppId = activeFirebaseConfig.appId || '';
+export const firestoreProjectId = firebaseProjectId;
+export const firebaseWebApiKey = activeFirebaseConfig.apiKey || '';
+export const firestoreDatabaseId = hasCompleteEnvConfig
+  ? envDatabaseId || '(default)'
+  : fallbackAppletConfig?.firestoreDatabaseId || '(default)';
 
 /**
  * Configure Firestore transport for sandboxed preview iframes, mobile browsers,

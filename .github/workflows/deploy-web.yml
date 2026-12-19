@@ -32,13 +32,77 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund --legacy-peer-deps
 
-      - name: Build web app for GitHub Pages
+      - name: Validate production Firebase config
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID || secrets.VITE_FIREBASE_DATABASE_ID }}
         run: |
+          set -euo pipefail
+          MISSING=""
+          for name in \
+            VITE_FIREBASE_API_KEY \
+            VITE_FIREBASE_AUTH_DOMAIN \
+            VITE_FIREBASE_PROJECT_ID \
+            VITE_FIREBASE_APP_ID; do
+            if [ -z "${!name:-}" ]; then
+              MISSING="${MISSING} ${name}"
+            fi
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Actions Variables/Secrets for GitHub Pages Firebase build:${MISSING}. Add the Web App config from Firebase project isports-8f1c9 under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          if [ "$VITE_FIREBASE_PROJECT_ID" = "smooth-streamer-2c43l" ]; then
+            echo "::error::VITE_FIREBASE_PROJECT_ID is still set to the AI Studio preview project (smooth-streamer-2c43l). Set it to your production project (isports-8f1c9) so barlashiva725-byte.github.io is authorized."
+            exit 1
+          fi
+          echo "Production Firebase project validated: ${VITE_FIREBASE_PROJECT_ID} (${VITE_FIREBASE_AUTH_DOMAIN})"
+          if [ -z "${VITE_FIREBASE_DATABASE_ID:-}" ]; then
+            echo "Note: VITE_FIREBASE_DATABASE_ID not set; Firestore will use (default)."
+          fi
+
+      - name: Build web app for GitHub Pages
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID || secrets.VITE_FIREBASE_DATABASE_ID }}
+        run: |
+          set -euo pipefail
           npx vite build --base="/${{ github.event.repository.name }}/"
           if [ -d src/assets ]; then
             mkdir -p dist/src/assets
             cp -r src/assets/. dist/src/assets/
           fi
+
+      - name: Verify production bundle uses target Firebase project
+        env:
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if ! grep -raqF "$VITE_FIREBASE_PROJECT_ID" dist/assets/; then
+            echo "::error::Built bundle does not contain target project ID ${VITE_FIREBASE_PROJECT_ID}."
+            exit 1
+          fi
+          if ! grep -raqF "$VITE_FIREBASE_AUTH_DOMAIN" dist/assets/; then
+            echo "::error::Built bundle does not contain target authDomain ${VITE_FIREBASE_AUTH_DOMAIN}."
+            exit 1
+          fi
+          if grep -raqF "smooth-streamer-2c43l" dist/assets/; then
+            echo "::error::Built bundle still references AI Studio preview project smooth-streamer-2c43l."
+            exit 1
+          fi
+          echo "Verified dist/assets/ targets ${VITE_FIREBASE_PROJECT_ID} (${VITE_FIREBASE_AUTH_DOMAIN}) with no stale preview project references."
 
       - name: Add SPA fallback for direct links
         run: cp dist/index.html dist/404.html
