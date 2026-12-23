@@ -62,9 +62,13 @@ jobs:
             exit 1
           fi
           echo "Production Firebase project validated: ${VITE_FIREBASE_PROJECT_ID} (${VITE_FIREBASE_AUTH_DOMAIN})"
-          if [ -z "${VITE_FIREBASE_DATABASE_ID:-}" ]; then
-            echo "Note: VITE_FIREBASE_DATABASE_ID not set; Firestore will use (default)."
+          RAW_DB_ID="${VITE_FIREBASE_DATABASE_ID:-}"
+          CLEAN_DB_ID="$(printf '%s' "$RAW_DB_ID" | sed -E 's/^[[:space:]'\''"]+|[[:space:]'\''"]+$//g')"
+          if [ -z "$CLEAN_DB_ID" ] || [ "$(printf '%s' "$CLEAN_DB_ID" | tr '[:upper:]' '[:lower:]')" = "default" ]; then
+            echo "Note: Normalizing VITE_FIREBASE_DATABASE_ID='${RAW_DB_ID}' to '(default)'."
+            CLEAN_DB_ID="(default)"
           fi
+          echo "RESOLVED_FIREBASE_DATABASE_ID=${CLEAN_DB_ID}" >> "$GITHUB_ENV"
 
       - name: Run TypeScript check and unit tests
         run: |
@@ -81,7 +85,7 @@ jobs:
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
           VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
           VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
-          VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID || secrets.VITE_FIREBASE_DATABASE_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ env.RESOLVED_FIREBASE_DATABASE_ID }}
         run: |
           set -euo pipefail
           npx vite build --base="/${{ github.event.repository.name }}/"

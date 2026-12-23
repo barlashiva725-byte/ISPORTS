@@ -155,7 +155,26 @@ function renderOAuthCallbackHtml(params: {
 </html>`;
 }
 
+function normalizeFirestoreDatabaseId(raw?: string | null): string {
+  const cleaned = (raw ?? '').trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!cleaned || cleaned.toLowerCase() === 'default') {
+    return '(default)';
+  }
+  return cleaned;
+}
+
 function readFirebaseConfig(): {apiKey: string; projectId: string; databaseId: string} {
+  const envApiKey = (process.env.VITE_FIREBASE_API_KEY || '').trim();
+  const envAuthDomain = (process.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+  const envProjectId = (process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  const envAppId = (process.env.VITE_FIREBASE_APP_ID || '').trim();
+  if (envApiKey && envAuthDomain && envProjectId && envAppId) {
+    return {
+      apiKey: envApiKey,
+      projectId: envProjectId,
+      databaseId: normalizeFirestoreDatabaseId(process.env.VITE_FIREBASE_DATABASE_ID),
+    };
+  }
   try {
     const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
     if (fs.existsSync(configPath)) {
@@ -163,7 +182,9 @@ function readFirebaseConfig(): {apiKey: string; projectId: string; databaseId: s
       return {
         apiKey: parsed.apiKey || '',
         projectId: parsed.projectId || '',
-        databaseId: parsed.firestoreDatabaseId || 'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1',
+        databaseId: normalizeFirestoreDatabaseId(
+          parsed.firestoreDatabaseId || 'ai-studio-a5fcb547-c97b-4090-9ea0-13a2a7c1f4f1',
+        ),
       };
     }
   } catch {

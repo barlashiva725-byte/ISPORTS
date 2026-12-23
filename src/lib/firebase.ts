@@ -60,9 +60,17 @@ export const firebaseAuthDomain = activeFirebaseConfig.authDomain || '';
 export const firebaseAppId = activeFirebaseConfig.appId || '';
 export const firestoreProjectId = firebaseProjectId;
 export const firebaseWebApiKey = activeFirebaseConfig.apiKey || '';
+function normalizeFirestoreDatabaseId(raw?: string | null): string {
+  const cleaned = (raw ?? '').trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!cleaned || cleaned.toLowerCase() === 'default') {
+    return '(default)';
+  }
+  return cleaned;
+}
+
 export const firestoreDatabaseId = hasCompleteEnvConfig
-  ? envDatabaseId || '(default)'
-  : fallbackAppletConfig?.firestoreDatabaseId || '(default)';
+  ? normalizeFirestoreDatabaseId(envDatabaseId)
+  : normalizeFirestoreDatabaseId(fallbackAppletConfig?.firestoreDatabaseId);
 
 /**
  * Configure Firestore transport for sandboxed preview iframes, mobile browsers,
